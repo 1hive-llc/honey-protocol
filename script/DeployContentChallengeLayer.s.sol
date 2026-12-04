@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {Script} from "forge-std/Script.sol";
+import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
+import {
+    IKlerosCoreForOptimisticAdapter,
+    KlerosOptimisticArbitratorAdapter
+} from "../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
+import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdapter.sol";
+import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
+import {IERC20} from "../src/token/IERC20.sol";
+
+/// @notice Deploy a content challenge stack against an existing token and Core.
+contract DeployContentChallengeLayer is Script {
+    error ZeroRoleAddress();
+    error MissingTokenOrCoreContract();
+    error FinalityDelayTooLarge();
+    error InvalidResponseDuration();
+    error ZeroFundingTarget();
+
+    function run()
+        external
+        returns (
+            KlerosOptimisticArbitratorAdapter arbitrator,
+            StakeRegistry registry,
+            ContentChallengeManager manager,
+            HoneyApproveAndCallAdapter adapter
+        )
+    {
+        uint256 key = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        address deployer = vm.addr(key);
+        address registryOwner = vm.envAddress("STAKE_REGISTRY_OWNER");
+        address managerOwner = vm.envAddress("CONTENT_CHALLENGE_OWNER");
+        address arbitratorOwner = vm.envAddress("CONTENT_CHALLENGE_ARBITRATOR_OWNER");
+        address treasury = vm.envAddress("CONTENT_CHALLENGE_TREASURY");
+        if (
+            registryOwner == address(0) || managerOwner == address(0) || arbitratorOwner == address(0)
+                || treasury == address(0)
+        ) revert ZeroRoleAddress();
+
+        IERC20 token = IERC20(vm.envAddress("STAKE_TOKEN"));
+        IKlerosCoreForOptimisticAdapter core = IKlerosCoreForOptimisticAdapter(vm.envAddress("KLEROS_CORE"));
+        if (address(token).code.length == 0 || address(core).code.length == 0) revert MissingTokenOrCoreContract();
+
+        bytes memory extraData = abi.encodePacked(
+            vm.envUint("AUTOMATION_COURT_ID"),
+            vm.envUint("CONTENT_CHALLENGE_JURORS"),
+            vm.envUint("DISPUTE_KIT_CLASSIC_ID")
+        );
+        uint256 finalityDelay = vm.envUint("CONTENT_CHALLENGE_FINALITY_DELAY");
+        uint256 responseDuration = vm.envUint("CONTENT_CHALLENGE_RESPONSE_DURATION");
+        uint256 fundingTarget = vm.envUint("CONTENT_CHALLENGE_SIDE_FUNDING_TARGET");
+        if (finalityDelay > type(uint64).max) revert FinalityDelayTooLarge();
+        if (responseDuration == 0 || responseDuration > type(uint64).max) revert InvalidResponseDuration();
+        if (fundingTarget == 0) revert ZeroFundingTarget();
+
+        vm.startBroadcast(key);
+        arbitrator =
+            new KlerosOptimisticArbitratorAdapter(core, token, extraData, uint64(finalityDelay), arbitratorOwner);
+        registry = new StakeRegistry(token, deployer);
+        adapter = new HoneyApproveAndCallAdapter(token, registry);
+        manager = new ContentChallengeManager(
+            registry, arbitrator, treasury, fundingTarget, uint64(responseDuration), deployer
+        );
+        registry.setManager(address(adapter), true);
+        registry.setManager(address(manager), true);
+        manager.setIntentExecutor(address(adapter), true);
+        registry.transferOwnership(registryOwner);
+        manager.transferOwnership(managerOwner);
+        vm.stopBroadcast();
+    }
+}

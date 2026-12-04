@@ -19,6 +19,7 @@ Default tests run locally with synthetic data. The historical Agreement integrat
 suite skips unless you build and opt in to its [local fixtures](test/fixtures/agreement/README.md).
 See the [Agreement bridge notes](docs/agreement-kleros-bridge.md) for integration
 boundaries and the [ABI release guide](docs/abi-releases.md) for SDK and subgraph pins.
+The [content challenge deployment guide](docs/content-challenge-deployment.md) documents explicit script inputs and local Anvil simulations.
 
 The [Honey v1 Gnosis manifest](docs/gnosis-honey-v1.md) records a legacy deployment.
 Current release artefacts describe the source build. Verify deployment provenance and

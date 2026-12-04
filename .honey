@@ -33,6 +33,7 @@ npm run test:leaks
 Maintainers can set `LEAK_DENYLIST` using the approved rules outside the repository.
 See the [Agreement fixture instructions](test/fixtures/agreement/README.md) for the
 optional integration test and the [ABI guide](docs/abi-releases.md) for releases and SDK checks.
+Use `npm run test:anvil` for the [deployment script simulations](docs/content-challenge-deployment.md).
 
 ## Propose a change
 

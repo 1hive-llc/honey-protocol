@@ -25,6 +25,7 @@ jobs:
       - run: npm ci --prefix vendor/kleros-v2 --ignore-scripts --no-audit --no-fund
       - run: npm ci --ignore-scripts
       - run: npm run check
+      - run: npm run test:anvil
       - run: npm audit --audit-level=high --omit=dev
       - run: npm audit --prefix vendor/kleros-v2 --audit-level=high --omit=dev
       - run: npm run test:leaks
