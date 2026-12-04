@@ -1,0 +1,2424 @@
+{
+  "abi": [
+    {
+      "type": "constructor",
+      "inputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "acceptedFeeTokens",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IERC20"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "addNewDisputeKit",
+      "inputs": [
+        {
+          "name": "_disputeKitAddress",
+          "type": "address",
+          "internalType": "contract IDisputeKit"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "appeal",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_numberOfChoices",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_extraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "payable"
+    },
+    {
+      "type": "function",
+      "name": "appealCost",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "appealCostInFeeToken",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "appealPeriod",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "start",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "end",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "appealWithToken",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_numberOfChoices",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_extraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "arbitrableWhitelist",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "arbitrableWhitelistEnabled",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "arbitrationCost",
+      "inputs": [
+        {
+          "name": "_extraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cost",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "arbitrationCost",
+      "inputs": [
+        {
+          "name": "_extraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cost",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "arbitrationPauseGracePeriodEnd",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "arbitrationPauseGracePeriodStart",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "arbitrationPaused",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "changeAcceptedFeeTokens",
+      "inputs": [
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_accepted",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeArbitrableWhitelist",
+      "inputs": [
+        {
+          "name": "_arbitrable",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_allowed",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeArbitrableWhitelistEnabled",
+      "inputs": [
+        {
+          "name": "_enabled",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeCourtParameters",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_hiddenVotes",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "_minStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_alpha",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_feeForJuror",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_jurorsForCourtJump",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_timesPerPeriod",
+          "type": "uint256[4]",
+          "internalType": "uint256[4]"
+        },
+        {
+          "name": "_eligibility",
+          "type": "address",
+          "internalType": "contract ICourtEligibility"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeGuardian",
+      "inputs": [
+        {
+          "name": "_guardian",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeJurorNft",
+      "inputs": [
+        {
+          "name": "_jurorNft",
+          "type": "address",
+          "internalType": "contract IERC721"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeJurorProsecutionModule",
+      "inputs": [
+        {
+          "name": "_jurorProsecutionModule",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeOwner",
+      "inputs": [
+        {
+          "name": "_owner",
+          "type": "address",
+          "internalType": "address payable"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changePinakion",
+      "inputs": [
+        {
+          "name": "_pinakion",
+          "type": "address",
+          "internalType": "contract IERC20"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeRatesConverter",
+      "inputs": [
+        {
+          "name": "_ratesConverter",
+          "type": "address",
+          "internalType": "contract IRatesConverter"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeSortitionModule",
+      "inputs": [
+        {
+          "name": "_sortitionModule",
+          "type": "address",
+          "internalType": "contract ISortitionModule"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "convertEthToTokenAmount",
+      "inputs": [
+        {
+          "name": "_toToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_amountInEth",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "courts",
+      "inputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "parent",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "minStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "alpha",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "feeForJuror",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "eligibility",
+          "type": "address",
+          "internalType": "contract ICourtEligibility"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "createCourt",
+      "inputs": [
+        {
+          "name": "_parent",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_hiddenVotes",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "_minStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_alpha",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_feeForJuror",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_jurorsForCourtJump",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_timesPerPeriod",
+          "type": "uint256[4]",
+          "internalType": "uint256[4]"
+        },
+        {
+          "name": "_sortitionExtraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "_supportedDisputeKits",
+          "type": "uint256[]",
+          "internalType": "uint256[]"
+        },
+        {
+          "name": "_eligibility",
+          "type": "address",
+          "internalType": "contract ICourtEligibility"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "createDispute",
+      "inputs": [
+        {
+          "name": "_numberOfChoices",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_extraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "payable"
+    },
+    {
+      "type": "function",
+      "name": "createDispute",
+      "inputs": [
+        {
+          "name": "_numberOfChoices",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_extraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_feeAmount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "currentRuling",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ruling",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "tied",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "overridden",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "disputeKits",
+      "inputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IDisputeKit"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "disputes",
+      "inputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "arbitrated",
+          "type": "address",
+          "internalType": "contract IArbitrableV2"
+        },
+        {
+          "name": "period",
+          "type": "uint8",
+          "internalType": "enum KlerosCore.Period"
+        },
+        {
+          "name": "ruled",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "lastPeriodChange",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "draw",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_iterations",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "nbDrawnJurors",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "enableDisputeKits",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_disputeKitIDs",
+          "type": "uint256[]",
+          "internalType": "uint256[]"
+        },
+        {
+          "name": "_enable",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "execute",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_round",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_iterations",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "executeOwnerProposal",
+      "inputs": [
+        {
+          "name": "_destination",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_data",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "executeRuling",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "getAdditionalCourtParams",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_index",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct KlerosCore.AdditionalCourtParams",
+          "components": [
+            {
+              "name": "hiddenVotes",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "jurorsForCourtJump",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "timesPerPeriod",
+              "type": "uint256[4]",
+              "internalType": "uint256[4]"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getCourtAndDisputeKitJumps",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "newCourtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "newDisputeKitID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "newRoundNbVotes",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "courtJump",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "disputeKitJump",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getCourtParametersIndex",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_round",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getDisputeFeeToken",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IERC20"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getDisputeKitsLength",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getNumberOfRounds",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getNumberOfVotes",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_round",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getPnkAtStakePerJuror",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_round",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getRoundInfo",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_round",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct KlerosCore.Round",
+          "components": [
+            {
+              "name": "disputeKitID",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "pnkAtStakePerJuror",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "totalFeesForJurors",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "nbVotes",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "repartitions",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "pnkPenalties",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "drawnJurors",
+              "type": "address[]",
+              "internalType": "address[]"
+            },
+            {
+              "name": "drawnJurorFromCourtIDs",
+              "type": "uint96[]",
+              "internalType": "uint96[]"
+            },
+            {
+              "name": "sumFeeRewardPaid",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "sumPnkRewardPaid",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "feeToken",
+              "type": "address",
+              "internalType": "contract IERC20"
+            },
+            {
+              "name": "drawIterations",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "courtParamsIndex",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "__gap",
+              "type": "uint256[10]",
+              "internalType": "uint256[10]"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getTimesPerPeriod",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "timesPerPeriod",
+          "type": "uint256[4]",
+          "internalType": "uint256[4]"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getTotalFeesForJurors",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_round",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "guardian",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "initialize",
+      "inputs": [
+        {
+          "name": "_owner",
+          "type": "address",
+          "internalType": "address payable"
+        },
+        {
+          "name": "_guardian",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_pinakion",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_jurorProsecutionModule",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_disputeKit",
+          "type": "address",
+          "internalType": "contract IDisputeKit"
+        },
+        {
+          "name": "_hiddenVotes",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "_courtParameters",
+          "type": "uint256[4]",
+          "internalType": "uint256[4]"
+        },
+        {
+          "name": "_timesPerPeriod",
+          "type": "uint256[4]",
+          "internalType": "uint256[4]"
+        },
+        {
+          "name": "_sortitionExtraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "_sortitionModuleAddress",
+          "type": "address",
+          "internalType": "contract ISortitionModule"
+        },
+        {
+          "name": "_wNative",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_jurorNft",
+          "type": "address",
+          "internalType": "contract IERC721"
+        },
+        {
+          "name": "_ratesConverter",
+          "type": "address",
+          "internalType": "contract IRatesConverter"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "isSupported",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_disputeKitID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "jurorNft",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IERC721"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "jurorProsecutionModule",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "owner",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address payable"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "passPeriod",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "pause",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "pauseArbitration",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "paused",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "pinakion",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IERC20"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "proxiableUUID",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "ratesConverter",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IRatesConverter"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "setStake",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_newStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "setStakeBySortitionModule",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_newStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "sortitionModule",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract ISortitionModule"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "transferBySortitionModule",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "unpause",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "unpauseArbitration",
+      "inputs": [
+        {
+          "name": "_gracePeriod",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "upgradeToAndCall",
+      "inputs": [
+        {
+          "name": "newImplementation",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "payable"
+    },
+    {
+      "type": "function",
+      "name": "version",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "string",
+          "internalType": "string"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "wNative",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "event",
+      "name": "AcceptedFeeToken",
+      "inputs": [
+        {
+          "name": "_token",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_accepted",
+          "type": "bool",
+          "indexed": true,
+          "internalType": "bool"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "AppealDecision",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_arbitrable",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IArbitrableV2"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "AppealPossible",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_arbitrable",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IArbitrableV2"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ArbitrationPaused",
+      "inputs": [],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ArbitrationUnpaused",
+      "inputs": [
+        {
+          "name": "_gracePeriodEnd",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "CourtCreated",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "_parent",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "_hiddenVotes",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
+        },
+        {
+          "name": "_minStake",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_alpha",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_feeForJuror",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_jurorsForCourtJump",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_timesPerPeriod",
+          "type": "uint256[4]",
+          "indexed": false,
+          "internalType": "uint256[4]"
+        },
+        {
+          "name": "_supportedDisputeKits",
+          "type": "uint256[]",
+          "indexed": false,
+          "internalType": "uint256[]"
+        },
+        {
+          "name": "_eligibility",
+          "type": "address",
+          "indexed": false,
+          "internalType": "contract ICourtEligibility"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "CourtJump",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_roundID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_fromCourtID",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "_toCourtID",
+          "type": "uint96",
+          "indexed": false,
+          "internalType": "uint96"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "CourtModified",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "_hiddenVotes",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
+        },
+        {
+          "name": "_minStake",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_alpha",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_feeForJuror",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_jurorsForCourtJump",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_timesPerPeriod",
+          "type": "uint256[4]",
+          "indexed": false,
+          "internalType": "uint256[4]"
+        },
+        {
+          "name": "_eligibility",
+          "type": "address",
+          "indexed": false,
+          "internalType": "contract ICourtEligibility"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "DisputeCreation",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_arbitrable",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IArbitrableV2"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "DisputeKitCreated",
+      "inputs": [
+        {
+          "name": "_disputeKitID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_disputeKitAddress",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IDisputeKit"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "DisputeKitEnabled",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "_disputeKitID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_enable",
+          "type": "bool",
+          "indexed": true,
+          "internalType": "bool"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "DisputeKitJump",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_roundID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_fromDisputeKitID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_toDisputeKitID",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Draw",
+      "inputs": [
+        {
+          "name": "_address",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_roundID",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_voteID",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Initialized",
+      "inputs": [
+        {
+          "name": "version",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "JurorRewardPenalty",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_roundID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_degreeOfCoherencyPnk",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_degreeOfCoherencyFee",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_amountPnk",
+          "type": "int256",
+          "indexed": false,
+          "internalType": "int256"
+        },
+        {
+          "name": "_amountFee",
+          "type": "int256",
+          "indexed": false,
+          "internalType": "int256"
+        },
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "indexed": false,
+          "internalType": "contract IERC20"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "LeftoverRewardSent",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_roundID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_amountPnk",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_amountFee",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "indexed": false,
+          "internalType": "contract IERC20"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "NewPeriod",
+      "inputs": [
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_period",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "enum KlerosCore.Period"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Paused",
+      "inputs": [],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Ruling",
+      "inputs": [
+        {
+          "name": "_arbitrable",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IArbitrableV2"
+        },
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_ruling",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "RulingExecuted",
+      "inputs": [
+        {
+          "name": "_arbitrable",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IArbitrableV2"
+        },
+        {
+          "name": "_disputeID",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_ruling",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Unpaused",
+      "inputs": [],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Upgraded",
+      "inputs": [
+        {
+          "name": "newImplementation",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "error",
+      "name": "AlreadyInitialized",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "AppealFeesNotEnough",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "AppealPeriodNotPassed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ArbitrableNotWhitelisted",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ArbitrationFeesNotEnough",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "CannotDisableClassicDK",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "CommitPeriodNotPassed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "DisputeKitNotSupportedByCourt",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "DisputeKitOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "DisputeNotAppealable",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "DisputePeriodIsFinal",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "DisputeStillDrawing",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "EvidenceNotPassedAndNotAppeal",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "FailedDelegateCall",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "GuardianOrOwnerOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidDisputeKitParent",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidForkingCourtAsParent",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidImplementation",
+      "inputs": [
+        {
+          "name": "implementation",
+          "type": "address",
+          "internalType": "address"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "MinStakeHigherThanChildCourt",
+      "inputs": [
+        {
+          "name": "_childCourtID",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "MinStakeLowerThanParentCourt",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "MustSupportDisputeKitClassic",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotEligibleForStaking",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotEvidencePeriod",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotExecutionPeriod",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotInitializing",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "OwnerOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RulingAlreadyExecuted",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "SortitionModuleOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakingInTooManyCourts",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakingLessThanCourtMinStake",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakingMoreThanMaxStakePerJuror",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakingMoreThanMaxTotalStaked",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakingNotPossibleInThisCourt",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakingTransferFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakingZeroWhenNoStake",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TokenNotAccepted",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TransferFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UUPSUnauthorizedCallContext",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UUPSUnsupportedProxiableUUID",
+      "inputs": [
+        {
+          "name": "slot",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "UnstakingTransferFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UnsuccessfulCall",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UnsupportedDisputeKit",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "VotePeriodNotPassed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "WhenArbitrationNotPausedOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "WhenArbitrationPausedOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "WhenNotPausedOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "WhenPausedOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "WrongDisputeKitIndex",
+      "inputs": []
+    }
+  ],
+  "selectors": {
+    "acceptedFeeTokens(address)": "0x4c5a54d2",
+    "addNewDisputeKit(address)": "0xd07368bd",
+    "appeal(uint256,uint256,bytes)": "0xc3569902",
+    "appealCost(uint256)": "0x59ec827e",
+    "appealCostInFeeToken(uint256)": "0x169086a5",
+    "appealPeriod(uint256)": "0xafe15cfb",
+    "appealWithToken(uint256,uint256,bytes,uint256)": "0xe00cc6bc",
+    "arbitrableWhitelist(address)": "0xb44d573c",
+    "arbitrableWhitelistEnabled()": "0xb2995659",
+    "arbitrationCost(bytes)": "0xf7434ea9",
+    "arbitrationCost(bytes,address)": "0xd98493f6",
+    "arbitrationPauseGracePeriodEnd()": "0x6b0dfb1b",
+    "arbitrationPauseGracePeriodStart()": "0x01286267",
+    "arbitrationPaused()": "0x22f2c0b8",
+    "changeAcceptedFeeTokens(address,bool)": "0x7934c0be",
+    "changeArbitrableWhitelist(address,bool)": "0x1d7e6892",
+    "changeArbitrableWhitelistEnabled(bool)": "0x1b0416e9",
+    "changeCourtParameters(uint96,bool,uint256,uint256,uint256,uint256,uint256[4],address)": "0xf425f90d",
+    "changeGuardian(address)": "0x2fcb4f04",
+    "changeJurorNft(address)": "0xfe4037e6",
+    "changeJurorProsecutionModule(address)": "0xc258bb19",
+    "changeOwner(address)": "0xa6f9dae1",
+    "changePinakion(address)": "0x00f5822c",
+    "changeRatesConverter(address)": "0x91a1462c",
+    "changeSortitionModule(address)": "0xb0049637",
+    "convertEthToTokenAmount(address,uint256)": "0x1860592b",
+    "courts(uint256)": "0x1f5a0dd2",
+    "createCourt(uint96,bool,uint256,uint256,uint256,uint256,uint256[4],bytes,uint256[],address)": "0x3bf96227",
+    "createDispute(uint256,bytes)": "0xc13517e1",
+    "createDispute(uint256,bytes,address,uint256)": "0xf6506db4",
+    "currentRuling(uint256)": "0x1c3db16d",
+    "disputeKits(uint256)": "0xacdbf51d",
+    "disputes(uint256)": "0x564a565d",
+    "draw(uint256,uint256)": "0xd2b8035a",
+    "enableDisputeKits(uint96,uint256[],bool)": "0x0b7414bc",
+    "execute(uint256,uint256,uint256)": "0x2d29a47b",
+    "executeOwnerProposal(address,uint256,bytes)": "0x6a8c9194",
+    "executeRuling(uint256)": "0x8bb04875",
+    "getAdditionalCourtParams(uint96,uint256)": "0xd45cfbb5",
+    "getCourtAndDisputeKitJumps(uint256)": "0x4159ad88",
+    "getCourtParametersIndex(uint256,uint256)": "0x08e9038c",
+    "getDisputeFeeToken(uint256)": "0xf3d55f4c",
+    "getDisputeKitsLength()": "0xd4d1d76a",
+    "getNumberOfRounds(uint256)": "0xfc6f8f16",
+    "getNumberOfVotes(uint256,uint256)": "0xa1e06f2e",
+    "getPnkAtStakePerJuror(uint256,uint256)": "0x86cdecef",
+    "getRoundInfo(uint256,uint256)": "0x8a9bb02a",
+    "getTimesPerPeriod(uint96)": "0x3cfd1184",
+    "getTotalFeesForJurors(uint256,uint256)": "0x6a915411",
+    "guardian()": "0x452a9320",
+    "initialize(address,address,address,address,address,bool,uint256[4],uint256[4],bytes,address,address,address,address)": "0x6b481a9b",
+    "isSupported(uint96,uint256)": "0xfe524c39",
+    "jurorNft()": "0x2e2e936a",
+    "jurorProsecutionModule()": "0xcf0c38f8",
+    "owner()": "0x8da5cb5b",
+    "passPeriod(uint256)": "0x115d5376",
+    "pause()": "0x8456cb59",
+    "pauseArbitration()": "0xe3d77ea3",
+    "paused()": "0x5c975abb",
+    "pinakion()": "0xfbf405b0",
+    "proxiableUUID()": "0x52d1902d",
+    "ratesConverter()": "0x23b83163",
+    "setStake(uint96,uint256)": "0x7717a6e8",
+    "setStakeBySortitionModule(address,uint96,uint256)": "0x0761c14d",
+    "sortitionModule()": "0x2e1daf2f",
+    "transferBySortitionModule(address,uint256)": "0x42c37fa3",
+    "unpause()": "0x3f4ba83a",
+    "unpauseArbitration(uint256)": "0x6c648a35",
+    "upgradeToAndCall(address,bytes)": "0x4f1ef286",
+    "version()": "0x54fd4d50",
+    "wNative()": "0x2d68efc9"
+  }
+}

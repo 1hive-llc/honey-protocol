@@ -1,10 +1,10 @@
 # Agreement fixture rebuild
 
-The artifacts in `artifacts/` are built from Agreement commit `faf3df6d23845deeab515a02c7517743c620bbed` using pinned legacy compiler and dependency versions. Run from the honey-v2 repository. Source/dependency preparation requires network access; compilation and tests run locally:
+The artifacts in `artifacts/` are built from Agreement commit `faf3df6d23845deeab515a02c7517743c620bbed` using pinned legacy compiler and dependency versions. Run from the honey-protocol repository. Source/dependency preparation requires network access; compilation and tests run locally:
 
 ```sh
 agreement_repo="$PWD"
-agreement_tmp="$(mktemp -d /tmp/honey-agreement-proof.XXXXXX)"
+agreement_tmp="$(mktemp -d)"
 curl -fsSL https://codeload.github.com/1Hive/agreement-app/tar.gz/faf3df6d23845deeab515a02c7517743c620bbed \
   -o "$agreement_tmp/source.tar.gz"
 tar -xzf "$agreement_tmp/source.tar.gz" -C "$agreement_tmp"

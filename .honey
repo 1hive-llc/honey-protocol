@@ -1,0 +1,47 @@
+# Contributing to honey-protocol
+
+## Honey standards
+
+Follow the [Principles](https://github.com/1hive-llc/honey-standards/blob/main/principles.md)
+and [Protocol layer](https://github.com/1hive-llc/honey-standards/blob/main/protocol-layer.md).
+Use the [Honey glossary](https://github.com/1hive-llc/honey-standards/blob/main/glossary.md)
+for member-facing terms. Apply the [indexer guide](https://github.com/1hive-llc/honey-standards/blob/main/guides/indexer.md)
+when changing consumed events and the [signer and agent guide](https://github.com/1hive-llc/honey-standards/blob/main/guides/signer-and-agents.md)
+when changing authority, calldata or transaction effects. This file supplies layer 4.
+
+## Local rules
+
+This repository owns Honey contract source, local tests and versioned ABI releases. Solidity
+interfaces live alongside the implementations in `src/`. Preserve upstream notices in
+`vendor/` and `lib/`. Use synthetic deployment and test inputs. Keep keys, private
+deployment records, dependency folders, generated Agreement fixtures and broadcast output
+out of Git. Review deployments and role changes separately from source changes.
+
+## Set up and run checks
+
+Use Node.js 22 and Foundry 1.7.1. Forge installs Solidity 0.8.30 on first build.
+
+```sh
+npm ci --ignore-scripts
+npm ci --prefix vendor/kleros-v2 --ignore-scripts --no-audit
+npm run check
+npm audit --audit-level=high --omit=dev
+npm audit --prefix vendor/kleros-v2 --audit-level=high --omit=dev
+npm run test:leaks
+```
+
+Maintainers can set `LEAK_DENYLIST` using the approved rules outside the repository.
+See the [Agreement fixture instructions](test/fixtures/agreement/README.md) for the
+optional integration test and the [ABI guide](docs/abi-releases.md) for releases and SDK checks.
+
+## Propose a change
+
+Open an issue to discuss larger changes. Include behavioral changes, tests, and effects
+on roles, token flows, the SDK or indexer in the pull request. When changing a consumed
+ABI, identify the affected signatures or events and the release consumers should pin.
+
+## Security reporting
+
+Send affected revisions, impact and synthetic reproduction details through the
+private channel in the [security policy](SECURITY.md). Keep sensitive evidence
+in that channel.

@@ -1,0 +1,1290 @@
+{
+  "abi": [
+    {
+      "type": "constructor",
+      "inputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeMaxDrawingTime",
+      "inputs": [
+        {
+          "name": "_maxDrawingTime",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeMaxStakePerJuror",
+      "inputs": [
+        {
+          "name": "_maxStakePerJuror",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeMaxTotalStaked",
+      "inputs": [
+        {
+          "name": "_maxTotalStaked",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeMinStakingTime",
+      "inputs": [
+        {
+          "name": "_minStakingTime",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeOwner",
+      "inputs": [
+        {
+          "name": "_owner",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeRandomNumberGenerator",
+      "inputs": [
+        {
+          "name": "_rng",
+          "type": "address",
+          "internalType": "contract IRNG"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeStakeWeightStrategy",
+      "inputs": [
+        {
+          "name": "_stakeWeightStrategy",
+          "type": "address",
+          "internalType": "contract IStakeWeightStrategy"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "core",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract KlerosCore"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "createDisputeHook",
+      "inputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "createTree",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_extraData",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "delayedStakeReadIndex",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "delayedStakeWriteIndex",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "delayedStakes",
+      "inputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "stake",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "disputesWithoutJurors",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "draw",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_coreDisputeID",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_nonce",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "drawnAddress",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "fromSubcourtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "executeDelayedStakes",
+      "inputs": [
+        {
+          "name": "_iterations",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "forcedUnstake",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "forcedUnstakeAllCourts",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "getIdentityStake",
+      "inputs": [
+        {
+          "name": "courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "identity",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "rawStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "weight",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getJurorBalance",
+      "inputs": [
+        {
+          "name": "_juror",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "totalStakedPnk",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "totalLocked",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "stakedInCourt",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "nbCourts",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getJurorCourtIDs",
+      "inputs": [
+        {
+          "name": "_juror",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint96[]",
+          "internalType": "uint96[]"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getJurorLeftoverPNK",
+      "inputs": [
+        {
+          "name": "_juror",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "initialize",
+      "inputs": [
+        {
+          "name": "_owner",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_core",
+          "type": "address",
+          "internalType": "contract KlerosCore"
+        },
+        {
+          "name": "_minStakingTime",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_maxDrawingTime",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_rng",
+          "type": "address",
+          "internalType": "contract IRNG"
+        },
+        {
+          "name": "_maxStakePerJuror",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_maxTotalStaked",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "isJurorStaked",
+      "inputs": [
+        {
+          "name": "_juror",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "jurors",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "stakedPnk",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "lockedPnk",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "lastPhaseChange",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "lockStake",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_relativeAmount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "maxDrawingTime",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "maxStakePerJuror",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "maxTotalStaked",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "minStakingTime",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "owner",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "passPhase",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "phase",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint8",
+          "internalType": "enum ISortitionModule.Phase"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "postDrawHook",
+      "inputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "proxiableUUID",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "randomNumber",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "rng",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IRNG"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "setStake",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_pnkDeposit",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_pnkWithdrawal",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_newStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "setStakePenalty",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_penalty",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "pnkBalance",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "newCourtStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "availablePenalty",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "setStakeReward",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_reward",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "success",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "stakeIdentityOfWallet",
+      "inputs": [
+        {
+          "name": "wallet",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "identity",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "stakeWeightStrategy",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IStakeWeightStrategy"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "stakingStarted",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "totalStaked",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "unlockStake",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_relativeAmount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "upgradeToAndCall",
+      "inputs": [
+        {
+          "name": "newImplementation",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "payable"
+    },
+    {
+      "type": "function",
+      "name": "validateStake",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "_newStake",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "_noDelay",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "_eligibility",
+          "type": "address",
+          "internalType": "contract ICourtEligibility"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "pnkDeposit",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "pnkWithdrawal",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "stakingResult",
+          "type": "uint8",
+          "internalType": "enum StakingResult"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "version",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "string",
+          "internalType": "string"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "withdrawLeftoverPNK",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "event",
+      "name": "Initialized",
+      "inputs": [
+        {
+          "name": "version",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "LeftoverPNK",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "LeftoverPNKWithdrawn",
+      "inputs": [
+        {
+          "name": "_account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "NewPhase",
+      "inputs": [
+        {
+          "name": "_phase",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "enum ISortitionModule.Phase"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeDelayed",
+      "inputs": [
+        {
+          "name": "_address",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeDelayedExecutionFailed",
+      "inputs": [
+        {
+          "name": "_address",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeLocked",
+      "inputs": [
+        {
+          "name": "_address",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_relativeAmount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_unlock",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeSet",
+      "inputs": [
+        {
+          "name": "_address",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "_courtID",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "_amountAllCourts",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeWeightStrategyChanged",
+      "inputs": [
+        {
+          "name": "_strategy",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IStakeWeightStrategy"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Upgraded",
+      "inputs": [
+        {
+          "name": "newImplementation",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "error",
+      "name": "AlreadyInitialized",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "DisputesWithoutJurorsAndMaxDrawingTimeNotPassed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "FailedDelegateCall",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidImplementation",
+      "inputs": [
+        {
+          "name": "implementation",
+          "type": "address",
+          "internalType": "address"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "InvalidStakeIdentity",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "KMustBeGreaterThanOne",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "KlerosCoreOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "MinStakingTimeNotPassed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NoDelayedStakeToExecute",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NoDisputesThatNeedJurors",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotDrawingPhase",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotEligibleForWithdrawal",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotInitializing",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotStakingPhase",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "OwnerOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RandomNumberNotReady",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TreeAlreadyExists",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UUPSUnauthorizedCallContext",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UUPSUnsupportedProxiableUUID",
+      "inputs": [
+        {
+          "name": "slot",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "WeightPolicyFrozen",
+      "inputs": []
+    }
+  ],
+  "selectors": {
+    "changeMaxDrawingTime(uint256)": "0xdd5e5cb5",
+    "changeMaxStakePerJuror(uint256)": "0x06dfc967",
+    "changeMaxTotalStaked(uint256)": "0x8d3771bb",
+    "changeMinStakingTime(uint256)": "0x823cfd70",
+    "changeOwner(address)": "0xa6f9dae1",
+    "changeRandomNumberGenerator(address)": "0xc41bda61",
+    "changeStakeWeightStrategy(address)": "0xf3cffa17",
+    "core()": "0xf2f4eb26",
+    "createDisputeHook(uint256,uint256)": "0xd09f392d",
+    "createTree(uint96,bytes)": "0xb4ebe838",
+    "delayedStakeReadIndex()": "0x56acb050",
+    "delayedStakeWriteIndex()": "0x0e083ec9",
+    "delayedStakes(uint256)": "0xf6b4d82d",
+    "disputesWithoutJurors()": "0x03432744",
+    "draw(uint96,uint256,uint256)": "0xd045e002",
+    "executeDelayedStakes(uint256)": "0x35975f4a",
+    "forcedUnstake(address,uint96)": "0x9d560867",
+    "forcedUnstakeAllCourts(address)": "0xaa9ebfb7",
+    "getIdentityStake(uint96,address)": "0xf79699a4",
+    "getJurorBalance(address,uint96)": "0xd1c1df48",
+    "getJurorCourtIDs(address)": "0x543f8a36",
+    "getJurorLeftoverPNK(address)": "0x9fbb56f1",
+    "initialize(address,address,uint256,uint256,address,uint256,uint256)": "0x7eab309e",
+    "isJurorStaked(address)": "0x6624192f",
+    "jurors(address)": "0xdca5f6b0",
+    "lastPhaseChange()": "0xb888adfa",
+    "lockStake(address,uint256)": "0x21e1625e",
+    "maxDrawingTime()": "0x1b92bbbe",
+    "maxStakePerJuror()": "0x23f61de4",
+    "maxTotalStaked()": "0x5a68c154",
+    "minStakingTime()": "0xc057eca7",
+    "owner()": "0x8da5cb5b",
+    "passPhase()": "0x0b274f2e",
+    "phase()": "0xb1c9fe6e",
+    "postDrawHook(uint256,uint256)": "0x5d2d7846",
+    "proxiableUUID()": "0x52d1902d",
+    "randomNumber()": "0xccbac9f5",
+    "rng()": "0xd605787b",
+    "setStake(address,uint96,uint256,uint256,uint256)": "0xaac03ad2",
+    "setStakePenalty(address,uint96,uint256)": "0x771a27cb",
+    "setStakeReward(address,uint96,uint256)": "0x664bffc3",
+    "stakeIdentityOfWallet(address)": "0xb3b39b2d",
+    "stakeWeightStrategy()": "0x32718d8f",
+    "stakingStarted()": "0x6b6f0170",
+    "totalStaked()": "0x817b1cd2",
+    "unlockStake(address,uint256)": "0x965af6c7",
+    "upgradeToAndCall(address,bytes)": "0x4f1ef286",
+    "validateStake(address,uint96,uint256,bool,address)": "0xc7c1cfe2",
+    "version()": "0x54fd4d50",
+    "withdrawLeftoverPNK(address)": "0x69f45877"
+  }
+}

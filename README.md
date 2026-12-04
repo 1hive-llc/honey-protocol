@@ -1,27 +1,28 @@
-# Honey Kleros migration: local source review candidate
+# Honey protocol contracts
 
-Selected protocol source for review, not deployed or audited production software.
-This repository contains a source-only snapshot, not a deployment or migration instruction.
-It contains the Kleros-derived court, Honey stake weighting and identity eligibility,
-optimistic/execution and Agreement adapters, related local tests, and supporting
-Foundry libraries. It omits deploy/broadcast scripts, historical rehearsals, UI,
-private Git history, the GPL Celeste vendor tree and root Celeste prototype tests.
+Honey Protocol is the canonical source for Honey's Solidity contracts and versioned
+ABI exports. It contains staking and identity registries, dispute integration,
+content challenges, optimistic execution and the Agreement bridge.
 
-For legacy on-chain addresses, see the [Honey v1 Gnosis deployment manifest](docs/gnosis-honey-v1.md).
+## Build and test
 
-## Reproduce locally
-
-Install Foundry and allow it to fetch Solidity 0.8.30 once, then run:
+Use Node.js 22 and Foundry 1.7.1. Forge installs Solidity 0.8.30 on first build.
 
 ```sh
+npm ci --ignore-scripts
 npm ci --prefix vendor/kleros-v2 --ignore-scripts --no-audit
-forge test
+npm run check
+npm run test:leaks
 ```
 
-No wallet, RPC, account or private key is needed. The optional historical Agreement
-integration suite is skipped without locally generated artifacts. See
-[test fixture notes](test/fixtures/agreement/README.md); don't distribute the
-artefacts without independent provenance and license review.
+Default tests run locally with synthetic data. The historical Agreement integration
+suite skips unless you build and opt in to its [local fixtures](test/fixtures/agreement/README.md).
+See the [Agreement bridge notes](docs/agreement-kleros-bridge.md) for integration
+boundaries and the [ABI release guide](docs/abi-releases.md) for SDK and subgraph pins.
+
+The [Honey v1 Gnosis manifest](docs/gnosis-honey-v1.md) records a legacy deployment.
+Current release artefacts describe the source build. Verify deployment provenance and
+review the [security policy](SECURITY.md) before using these contracts with funds.
 
 ## Licenses and provenance
 

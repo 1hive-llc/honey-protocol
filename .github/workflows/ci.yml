@@ -18,9 +18,15 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24'
+          node-version: '22'
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with:
           version: v1.7.1
       - run: npm ci --prefix vendor/kleros-v2 --ignore-scripts --no-audit --no-fund
-      - run: forge test
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm audit --audit-level=high --omit=dev
+      - run: npm audit --prefix vendor/kleros-v2 --audit-level=high --omit=dev
+      - run: npm run test:leaks
+        env:
+          LEAK_DENYLIST: ${{ secrets.LEAK_DENYLIST }}
