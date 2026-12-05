@@ -4,6 +4,13 @@ Honey Protocol is the canonical source for Honey's Solidity contracts and versio
 ABI exports. It contains staking and identity registries, dispute integration,
 content challenges, optimistic execution and the Agreement bridge.
 
+## Start here
+
+- **See it running:** [preview.1hive.org](https://preview.1hive.org) is the Honey app on a test DAO. It uses DEMOHNY, a test token with no value. Wallets that held HNY on 28 November 2026 received some; if yours didn't, ask in the 1Hive Discord.
+- **Using an agent?** Point it at this repository and have it read [`.honey`](.honey) first. It lists the commands, checks and rules for working here.
+- **Found a problem or have an idea?** [Open an issue](https://github.com/1hive-llc/honey-protocol/issues/new/choose) in this repository. Bugs, confusing wording and ideas are all welcome.
+- **Want to change something?** Read [CONTRIBUTING.md](CONTRIBUTING.md). Every pull request needs one maintainer review.
+
 ## Build and test
 
 Use Node.js 22 and Foundry 1.7.1. Forge installs Solidity 0.8.30 on first build.
