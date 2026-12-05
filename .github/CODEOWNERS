@@ -1,2 +1,15 @@
-# Changes to main need approval from a maintainer.
-* @1hive-llc/maintainers
+# Changes to these paths need a maintainer review. Everything else merges on green CI.
+
+# Repository rules, CI and the pre-push checks.
+/.github/ @1hive-llc/maintainers
+/.githooks/ @1hive-llc/maintainers
+/.honey @1hive-llc/maintainers
+/scripts/test-leaks.mjs @1hive-llc/maintainers
+/scripts/install-hooks.mjs @1hive-llc/maintainers
+
+# Contracts, deployment scripts and build settings.
+/src/ @1hive-llc/maintainers
+/script/ @1hive-llc/maintainers
+/vendor/ @1hive-llc/maintainers
+/lib/ @1hive-llc/maintainers
+/foundry.toml @1hive-llc/maintainers
