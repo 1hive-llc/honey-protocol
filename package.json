@@ -11,6 +11,7 @@
     "abi:check": "node scripts/export-abi.mjs --check",
     "abi:check-sdk": "node scripts/sdk-abi-check/check.mjs",
     "test:leaks": "node scripts/test-leaks.mjs",
-    "test:anvil": "bash scripts/test-content-challenge-anvil.sh"
+    "test:anvil": "bash scripts/test-content-challenge-anvil.sh",
+    "prepare": "node scripts/install-hooks.mjs"
   }
 }
