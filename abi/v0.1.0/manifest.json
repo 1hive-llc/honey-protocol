@@ -1,0 +1,151 @@
+{
+  "version": "v0.1.0",
+  "contracts": {
+    "ContentChallengeManager": {
+      "source": "src/content/ContentChallengeManager.sol",
+      "file": "ContentChallengeManager.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "HoneyCourtMVP": {
+      "source": "src/court/HoneyCourtMVP.sol",
+      "file": "HoneyCourtMVP.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IStakeWeightStrategy": {
+      "source": "src/court/IStakeWeightStrategy.sol",
+      "file": "IStakeWeightStrategy.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IdentityRegistryEligibility": {
+      "source": "src/court/IdentityRegistryEligibility.sol",
+      "file": "IdentityRegistryEligibility.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "StakeWeightStrategy": {
+      "source": "src/court/StakeWeightStrategy.sol",
+      "file": "StakeWeightStrategy.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IIdentityDelegationRegistry": {
+      "source": "src/identity/IIdentityDelegationRegistry.sol",
+      "file": "IIdentityDelegationRegistry.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IIdentityRegistry": {
+      "source": "src/identity/IIdentityRegistry.sol",
+      "file": "IIdentityRegistry.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IdentityDelegationRegistry": {
+      "source": "src/identity/IdentityDelegationRegistry.sol",
+      "file": "IdentityDelegationRegistry.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IdentityRegistry": {
+      "source": "src/identity/IdentityRegistry.sol",
+      "file": "IdentityRegistry.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "OptimisticIdentityRegistry": {
+      "source": "src/identity/OptimisticIdentityRegistry.sol",
+      "file": "OptimisticIdentityRegistry.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IOptimisticArbitrator": {
+      "source": "src/optimistic/IOptimisticArbitrator.sol",
+      "file": "IOptimisticArbitrator.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "KlerosAgreementAdapter": {
+      "source": "src/optimistic/KlerosAgreementAdapter.sol",
+      "file": "KlerosAgreementAdapter.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "KlerosOptimisticArbitratorAdapter": {
+      "source": "src/optimistic/KlerosOptimisticArbitratorAdapter.sol",
+      "file": "KlerosOptimisticArbitratorAdapter.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "OptimisticExecutor": {
+      "source": "src/optimistic/OptimisticExecutor.sol",
+      "file": "OptimisticExecutor.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "HoneyApproveAndCallAdapter": {
+      "source": "src/staking/HoneyApproveAndCallAdapter.sol",
+      "file": "HoneyApproveAndCallAdapter.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IStakeRegistry": {
+      "source": "src/staking/IStakeRegistry.sol",
+      "file": "IStakeRegistry.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "StakeRegistry": {
+      "source": "src/staking/StakeRegistry.sol",
+      "file": "StakeRegistry.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IApproveAndCallFallBack": {
+      "source": "src/token/IApproveAndCallFallBack.sol",
+      "file": "IApproveAndCallFallBack.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "IERC20": {
+      "source": "src/token/IERC20.sol",
+      "file": "IERC20.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "SafeERC20": {
+      "source": "src/token/SafeERC20.sol",
+      "file": "SafeERC20.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "KlerosCore": {
+      "source": "vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol",
+      "file": "KlerosCore.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "SortitionModule": {
+      "source": "vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol",
+      "file": "SortitionModule.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "DisputeKitClassic": {
+      "source": "vendor/kleros-v2/contracts/src/arbitration/dispute-kits/DisputeKitClassic.sol",
+      "file": "DisputeKitClassic.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    },
+    "HoneyStakeWeightStrategy": {
+      "source": "vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol",
+      "file": "HoneyStakeWeightStrategy.json",
+      "compilerSettings": "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f"
+    }
+  },
+  "compilerSettings": {
+    "382b31edbeab002f5f62af2de4bcaef8056010041cd206f88c3e37cb4c08e58f": {
+      "compiler": {
+        "version": "0.8.30+commit.73712a01"
+      },
+      "settings": {
+        "remappings": [
+          "@openzeppelin/=vendor/kleros-v2/node_modules/@openzeppelin/",
+          "forge-std/=lib/forge-std/src/"
+        ],
+        "optimizer": {
+          "enabled": true,
+          "runs": 1
+        },
+        "metadata": {
+          "bytecodeHash": "none"
+        },
+        "evmVersion": "cancun",
+        "libraries": {},
+        "viaIR": true,
+        "debug": {
+          "revertStrings": "strip"
+        }
+      }
+    }
+  }
+}

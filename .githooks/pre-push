@@ -1,0 +1,29 @@
+#!/bin/sh
+# Checks what you are about to push before it leaves this machine:
+#   1. the repository leak scan (npm run test:leaks), and
+#   2. gitleaks secret detection on the commits being pushed.
+# CI and GitHub run checks again, but a secret that reaches GitHub has leaked.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+# Maintainers keep organisation-specific leak rules outside the repository.
+if [ -z "${LEAK_DENYLIST:-}" ] && [ -n "${LEAK_DENYLIST_FILE:-}" ]; then
+  LEAK_DENYLIST=$(cat "$LEAK_DENYLIST_FILE")
+  export LEAK_DENYLIST
+fi
+node scripts/test-leaks.mjs
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-push: gitleaks is required. Install it: https://github.com/gitleaks/gitleaks#installing" >&2
+  exit 1
+fi
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue # deleting a branch
+  if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha" 2>/dev/null; then
+    range="$remote_sha..$local_sha"
+  else
+    range="$local_sha --not --remotes=$1"
+  fi
+  gitleaks git --no-banner --redact --log-opts="$range" .
+done

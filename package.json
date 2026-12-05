@@ -1,0 +1,17 @@
+{
+  "name": "honey-protocol",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "forge fmt --check && forge build && forge test && npm run abi:check",
+    "abi:export": "node scripts/export-abi.mjs",
+    "abi:check": "node scripts/export-abi.mjs --check",
+    "abi:check-sdk": "node scripts/sdk-abi-check/check.mjs",
+    "test:leaks": "node scripts/test-leaks.mjs",
+    "test:anvil": "bash scripts/test-content-challenge-anvil.sh",
+    "prepare": "node scripts/install-hooks.mjs"
+  }
+}

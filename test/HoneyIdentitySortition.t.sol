@@ -119,7 +119,7 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         assertEq(penalty, 3_000);
         _weight(1, staker1, 3_000, 54);
         _weight(child, staker1, 3_000, 54);
-        (, , uint256 remaining,) = sortitionModule.getJurorBalance(staker2, child);
+        (,, uint256 remaining,) = sortitionModule.getJurorBalance(staker2, child);
         assertEq(remaining, 3_000);
         _stake(staker2, child, 0);
         assertEq(sortitionModule.totalStaked(), 0);
@@ -135,8 +135,8 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         _stake(staker2, child, b);
         vm.prank(address(core));
         (uint256 balance,, uint256 penalty) = sortitionModule.setStakePenalty(staker2, 1, requested);
-        (, , uint256 parentRaw,) = sortitionModule.getJurorBalance(staker2, 1);
-        (, , uint256 childRaw,) = sortitionModule.getJurorBalance(staker2, child);
+        (,, uint256 parentRaw,) = sortitionModule.getJurorBalance(staker2, 1);
+        (,, uint256 childRaw,) = sortitionModule.getJurorBalance(staker2, child);
         assertEq(balance + penalty, a + b);
         assertEq(parentRaw + childRaw, balance);
         _weight(1, staker1, balance, strategy.effectiveStake(1, staker1, balance));
@@ -234,7 +234,7 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         _staking();
         sortitionModule.executeDelayedStakes(2);
         _weight(child, staker1, 11_000, 104);
-        (, , uint256 raw,) = sortitionModule.getJurorBalance(staker2, child);
+        (,, uint256 raw,) = sortitionModule.getJurorBalance(staker2, child);
         assertEq(raw, 5_000);
         _stake(staker2, child, 0);
         _weight(child, staker1, 6_000, 77);

@@ -1,0 +1,1045 @@
+{
+  "abi": [
+    {
+      "type": "constructor",
+      "inputs": [
+        {
+          "name": "initialOwner",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "receive",
+      "stateMutability": "payable"
+    },
+    {
+      "type": "function",
+      "name": "MAX_BATCH_SIZE",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "acceptSettlement",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "actionByDispute",
+      "inputs": [
+        {
+          "name": "disputeKey",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "agreements",
+      "inputs": [
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "bondToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "arbitrator",
+          "type": "address",
+          "internalType": "contract IOptimisticArbitrator"
+        },
+        {
+          "name": "submitterBond",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengerBond",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengeDuration",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "responseDuration",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "executionWindow",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "internalType": "string"
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "cancel",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "cancelExpired",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "challengeAction",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "settlementOffer",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "evidenceURI",
+          "type": "string",
+          "internalType": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "challengeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "challenges",
+      "inputs": [
+        {
+          "name": "challengeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "challenger",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "challengerBond",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "settlementOffer",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "responseDeadline",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "evidenceURI",
+          "type": "string",
+          "internalType": "string"
+        },
+        {
+          "name": "exists",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "claimDefault",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "createAgreement",
+      "inputs": [
+        {
+          "name": "bondToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "arbitrator",
+          "type": "address",
+          "internalType": "contract IOptimisticArbitrator"
+        },
+        {
+          "name": "submitterBond",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengerBond",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengeDuration",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "responseDuration",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "executionWindow",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "internalType": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "disputeAction",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "evidenceURI",
+          "type": "string",
+          "internalType": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "execute",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "payable"
+    },
+    {
+      "type": "function",
+      "name": "getAction",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "submitter",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "actionHash",
+          "type": "bytes32",
+          "internalType": "bytes32"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "internalType": "string"
+        },
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "submittedAt",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "executableAfter",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "expiresAt",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "status",
+          "type": "uint8",
+          "internalType": "enum OptimisticExecutor.ActionStatus"
+        },
+        {
+          "name": "challengeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getActionCalls",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "targets",
+          "type": "address[]",
+          "internalType": "address[]"
+        },
+        {
+          "name": "values",
+          "type": "uint256[]",
+          "internalType": "uint256[]"
+        },
+        {
+          "name": "calldatas",
+          "type": "bytes[]",
+          "internalType": "bytes[]"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "nextActionId",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "nextAgreementId",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "nextChallengeId",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "owner",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "resolve",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "scheduleAction",
+      "inputs": [
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "targets",
+          "type": "address[]",
+          "internalType": "address[]"
+        },
+        {
+          "name": "values",
+          "type": "uint256[]",
+          "internalType": "uint256[]"
+        },
+        {
+          "name": "calldatas",
+          "type": "bytes[]",
+          "internalType": "bytes[]"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "internalType": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "setAgreement",
+      "inputs": [
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "bondToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "arbitrator",
+          "type": "address",
+          "internalType": "contract IOptimisticArbitrator"
+        },
+        {
+          "name": "submitterBond",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengerBond",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengeDuration",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "responseDuration",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "executionWindow",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "internalType": "string"
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "transferOwnership",
+      "inputs": [
+        {
+          "name": "newOwner",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "event",
+      "name": "ActionAllowed",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ActionCancelled",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ActionChallenged",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "challenger",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "settlementOffer",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "evidenceURI",
+          "type": "string",
+          "indexed": false,
+          "internalType": "string"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ActionDisputed",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "evidenceURI",
+          "type": "string",
+          "indexed": false,
+          "internalType": "string"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ActionExecuted",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ActionRejected",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ActionScheduled",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "submitter",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "actionHash",
+          "type": "bytes32",
+          "indexed": false,
+          "internalType": "bytes32"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "indexed": false,
+          "internalType": "string"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "AgreementCreated",
+      "inputs": [
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "indexed": false,
+          "internalType": "string"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "AgreementUpdated",
+      "inputs": [
+        {
+          "name": "agreementId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "metadataURI",
+          "type": "string",
+          "indexed": false,
+          "internalType": "string"
+        },
+        {
+          "name": "enabled",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "DefaultClaimed",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "OwnerChanged",
+      "inputs": [
+        {
+          "name": "previousOwner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "newOwner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "SettlementAccepted",
+      "inputs": [
+        {
+          "name": "actionId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "challengeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "settlementAmount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "error",
+      "name": "ActionNotFound",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ArrayLengthMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "BatchTooLarge",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "CallFailed",
+      "inputs": [
+        {
+          "name": "index",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "returndata",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "ChallengeNotFound",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ChallengeWindowClosed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "EmptyBatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "Expired",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "IncorrectValue",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidRuling",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotCancellable",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotChallenged",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotDisputed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotExecutable",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotExpired",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotOwner",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotScheduled",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotSubmitter",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ReentrantCall",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ResponseWindowClosed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ResponseWindowOpen",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RulingNotReady",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "SafeERC20CallFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "SafeERC20OperationFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "SettlementTooHigh",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UnsafeDuration",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ZeroAddress",
+      "inputs": []
+    }
+  ],
+  "selectors": {
+    "MAX_BATCH_SIZE()": "0xcfdbf254",
+    "acceptSettlement(uint256)": "0x93ee2678",
+    "actionByDispute(bytes32)": "0x1dfd9c31",
+    "agreements(uint256)": "0xbd14de96",
+    "cancel(uint256)": "0x40e58ee5",
+    "cancelExpired(uint256)": "0x5a5aae1e",
+    "challengeAction(uint256,uint256,string)": "0x3325a30c",
+    "challenges(uint256)": "0x8f1d3776",
+    "claimDefault(uint256)": "0xfacd66c7",
+    "createAgreement(address,address,uint256,uint256,uint64,uint64,uint64,string)": "0x10b144cb",
+    "disputeAction(uint256,string)": "0xfed3ae82",
+    "execute(uint256)": "0xfe0d94c1",
+    "getAction(uint256)": "0xb6e76873",
+    "getActionCalls(uint256)": "0x44d22ff2",
+    "nextActionId()": "0x46abe73a",
+    "nextAgreementId()": "0xc9b99dab",
+    "nextChallengeId()": "0xfc67aa50",
+    "owner()": "0x8da5cb5b",
+    "resolve(uint256)": "0x4f896d4f",
+    "scheduleAction(uint256,address[],uint256[],bytes[],string)": "0x02766645",
+    "setAgreement(uint256,address,address,uint256,uint256,uint64,uint64,uint64,string,bool)": "0x3cc0caaa",
+    "transferOwnership(address)": "0xf2fde38b"
+  }
+}

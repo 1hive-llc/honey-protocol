@@ -1,0 +1,9 @@
+{
+  "name": "honey-protocol-sdk-abi-check",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@1hive/honey-sdk": "git+https://github.com/1hive-llc/honey-sdk.git#v0.1.0"
+  }
+}

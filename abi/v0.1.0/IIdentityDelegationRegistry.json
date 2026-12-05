@@ -1,0 +1,51 @@
+{
+  "abi": [
+    {
+      "type": "function",
+      "name": "identityRootOf",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "root",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "isDelegateOf",
+      "inputs": [
+        {
+          "name": "root",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "delegate",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    }
+  ],
+  "selectors": {
+    "identityRootOf(address)": "0x4e77dba8",
+    "isDelegateOf(address,address)": "0xde5e21c9"
+  }
+}

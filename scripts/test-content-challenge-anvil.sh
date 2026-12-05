@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+anvil_log="$(mktemp)"
+anvil --host 127.0.0.1 --port 0 --accounts 0 >"$anvil_log" 2>&1 &
+anvil_pid=$!
+cleanup() {
+  kill "$anvil_pid" 2>/dev/null || true
+  wait "$anvil_pid" 2>/dev/null || true
+  rm -f "$anvil_log"
+}
+trap cleanup EXIT
+
+for ((attempt = 0; attempt < 100; attempt++)); do
+  endpoint="$(sed -n 's/^Listening on \(127\.0\.0\.1:[0-9][0-9]*\)$/\1/p' "$anvil_log")"
+  if [[ -n "$endpoint" ]]; then
+    forge test --match-path test/DeployContentChallenge.t.sol --fork-url "http://$endpoint" --no-storage-caching
+    exit
+  fi
+  if ! kill -0 "$anvil_pid" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+
+cat "$anvil_log" >&2
+echo 'Local Anvil did not start' >&2
+exit 1
