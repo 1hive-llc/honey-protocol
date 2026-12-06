@@ -32,6 +32,12 @@ The [Honey v1 Gnosis manifest](docs/gnosis-honey-v1.md) records a legacy deploym
 Current release artefacts describe the source build. Verify deployment provenance and
 review the [security policy](SECURITY.md) before using these contracts with funds.
 
+## Deploy and publish
+
+Publish contract source on Sourcify for every deployment. Follow the
+[deployment guide](docs/deployment.md) and keep the publication table with the
+deployment record.
+
 ## Licenses and provenance
 
 Honey-authored code is licensed under [MIT](LICENSE), copyright 1Hive LLC.

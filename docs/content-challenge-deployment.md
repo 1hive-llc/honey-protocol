@@ -56,3 +56,18 @@ exercise rejected inputs. The node receives read-only RPC calls.
 An actual deployment consists of multiple transactions. If an approved run is
 interrupted, inspect the resulting addresses, permissions and ownership before deciding
 how to complete it. Keep keys and deployment artefacts outside Git.
+
+## Publish the deployed source
+
+After broadcasting either script, export `RPC_URL` for the target chain and run the
+publisher from the repository root with the completed broadcast file. Replace
+`<chainId>` with the target chain ID and use the path for the script you ran.
+
+```sh
+npm run verify:sourcify -- 'broadcast/DeployContentChallengeLayer.s.sol/<chainId>/run-latest.json'
+npm run verify:sourcify -- 'broadcast/DeployContentChallengeManagerOnCanonicalStake.s.sol/<chainId>/run-latest.json'
+```
+
+Confirm every row is published and save the table with the deployment record.
+The [general deployment guide](deployment.md) covers in-line verification, address
+lists and external factory contracts.
