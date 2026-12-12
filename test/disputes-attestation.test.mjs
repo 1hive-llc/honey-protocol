@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import test from 'node:test';
 import { resolve } from 'node:path';
+import { attest } from '../script/cutover/attest-deployment.mjs';
 import { actor, anvil, cast, deployStack, fixtureConfig, writeJson } from './helpers/disputes-anvil.mjs';
 
 const acceptance = 'acceptOwnership()';
@@ -15,11 +16,10 @@ test('attests and checks actual deployments through the staged handover', { time
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const node = anvil(process.env.DISPUTES_LOCAL_ANVIL, directory);
   const operator = actor('Local DAO operator');
-  const keeper = actor('Local Keeper');
   const member = actor('Local Honey holder');
   await node.unlock(operator);
-  await node.unlock(keeper);
   await node.unlock(member);
+  const keeper = node.create(operator, 'DeployDisputes.t.sol/DisputesDaoFixture');
   const config = fixtureConfig();
   config.dao = node.create(operator, 'DeployDisputes.t.sol/DisputesDaoFixture');
   config.guardian = config.dao;
@@ -31,9 +31,9 @@ test('attests and checks actual deployments through the staged handover', { time
   node.send(operator, [config.honey, 'enableTransfers(bool)', 'true']);
   node.send(operator, [config.honey, 'mint(address,uint256)', keeper, oneHoney]);
   node.send(operator, [config.honey, 'mint(address,uint256)', member, oneHoney]);
-  const { addresses: d, scan, check, configFile, addressesFile, policyFile } = await deployStack(node, directory, config, {
-    keepers: [keeper], minimumKeepers: 1, minimumStake: oneHoney,
-  });
+  const policy = { keepers: [keeper], minimumKeepers: 1, minimumStake: oneHoney };
+  const { addresses: d, scan, check, configFile, addressesFile, policyFile, broadcast } =
+    await deployStack(node, directory, config, policy);
   const ownerCall = (target, data, sender = operator) => node.send(sender, [config.dao, 'execute(address,bytes)', target, data]);
   const snapshot = async (run) => {
     const id = await node.call('evm_snapshot');
@@ -47,6 +47,10 @@ test('attests and checks actual deployments through the staged handover', { time
     const report = await scan();
     assert.equal(report.passed, true);
     assert.match(report.outputHash, /^0x[0-9a-f]{64}$/);
+    await assert.rejects(attest({
+      rpc: node.transport, config, addresses: d, policy, expected: structuredClone(broadcast),
+      broadcast, throughBlock: report.blockNumber,
+    }), /Independent Forge dry-run required/);
     await assert.rejects(scan(Number(BigInt(await node.call('eth_blockNumber'))) + 1), /pinned finalized block/);
   });
 
@@ -120,12 +124,14 @@ test('attests and checks actual deployments through the staged handover', { time
 
   await t.test('activating explicitly and matching actual stake transfers passes', async () => {
     ownerCall(d.core, calldata('unpause()'));
-    node.send(keeper, [config.honey, 'approve(address,uint256)', d.core, oneHoney]);
-    node.send(keeper, [d.core, 'setStake(uint96,uint256)', '1', oneHoney]);
+    const actions = [
+      calldata('approve(address,uint256)', d.core, oneHoney),
+      calldata('setStake(uint96,uint256)', '1', oneHoney),
+      calldata('setStake(uint96,uint256)', '1', '500000000000000000'),
+    ];
+    node.send(operator, [keeper, 'executeBatch(address[],bytes[])',
+      '[' + [config.honey, d.core, d.core].join(',') + ']', '[' + actions.join(',') + ']']);
     node.send(member, [config.honey, 'transfer(address,uint256)', d.core, '1']);
-    assert.equal((await scan()).passed, true);
-    const halfHoney = '500000000000000000';
-    node.send(keeper, [d.core, 'setStake(uint96,uint256)', '1', halfHoney]);
     assert.equal((await scan()).passed, true);
     assert.match(check('before-agreement-switch'), /Stake weighting frozen \| PASS/);
     await snapshot(async () => {
