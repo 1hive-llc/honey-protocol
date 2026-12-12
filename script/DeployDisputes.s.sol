@@ -32,6 +32,7 @@ import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdap
 import {StakeContext} from "../src/staking/StakeContext.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {IERC20} from "../src/token/IERC20.sol";
+import {DisputesReadiness} from "./cutover/DisputesReadiness.sol";
 import {DisputesConfig} from "./DisputesConfig.sol";
 
 contract DeployDisputes is DisputesConfig {
@@ -47,6 +48,7 @@ contract DeployDisputes is DisputesConfig {
         _deployProtocol(config, deployment);
         _wireCore(config, deployment);
         _proposeHandover(config.dao, deployment);
+        deployment.readinessGuard = address(new DisputesReadiness());
         vm.stopBroadcast();
         if (vm.getNonce(config.deployer) != expectedDeployNonce(config.identity.useOptimisticIdentityRegistry)) {
             revert InvalidConfig("deployer nonce differs from transaction count");

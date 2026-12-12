@@ -109,6 +109,7 @@ abstract contract DisputesConfig is Script {
         address optimisticAdapter;
         address optimisticIdentityRegistry;
         address ratesConverter;
+        address readinessGuard;
         address sortition;
         address sortitionImplementation;
         address stakeRegistry;
@@ -124,7 +125,7 @@ abstract contract DisputesConfig is Script {
             "Deployment(address agreementAdapter,address approveAndCallAdapter,address contentManager,"
             "address core,address coreImplementation,address delegationRegistry,address disputeKit,"
             "address disputeKitImplementation,address eligibility,address executor,address identityRegistry,"
-            "address optimisticAdapter,address optimisticIdentityRegistry,address ratesConverter,"
+            "address optimisticAdapter,address optimisticIdentityRegistry,address ratesConverter,address readinessGuard,"
             "address sortition,address sortitionImplementation,address stakeRegistry,address weighting)",
             abi.encode(deployment)
         );
@@ -164,9 +165,9 @@ abstract contract DisputesConfig is Script {
 
     // Fresh signer, one transaction per CREATE or state-changing setup call.
     function expectedDeployNonce(bool optimisticIdentityEnabled) public pure returns (uint64) {
-        // Core deployment (8), protocol setup (15), core wiring (8), and ownership nominations (8).
+        // Core deployment (8), protocol setup (15), core wiring (8), ownership nominations (8), and the readiness guard (1).
         // Optional identity deployment adds its CREATE, three context assignments and one requester assignment.
-        return optimisticIdentityEnabled ? 44 : 39;
+        return optimisticIdentityEnabled ? 45 : 40;
     }
 
     function _feeWithinBonds(Config memory config, uint256 fee) internal pure returns (bool) {

@@ -39,7 +39,9 @@ contract CheckDisputes is DisputesConfig {
 
     enum Mode {
         PreCutover,
-        PostCutover
+        PostCutover,
+        PreHandover,
+        BeforeAgreementSwitch
     }
 
     error InvalidCheckMode();
@@ -49,47 +51,66 @@ contract CheckDisputes is DisputesConfig {
     function run() external view {
         Deployment memory d = abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
         bytes32 mode = keccak256(bytes(vm.envOr("DISPUTES_CHECK_MODE", string("pre-cutover"))));
-        if (mode == keccak256("pre-cutover")) check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreCutover);
-        else if (mode == keccak256("post-cutover")) check(vm.envString("DISPUTES_CONFIG"), d, Mode.PostCutover);
-        else revert InvalidCheckMode();
+        if (mode == keccak256("pre-cutover")) {
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreCutover);
+        } else if (mode == keccak256("post-cutover")) {
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PostCutover);
+        } else if (mode == keccak256("pre-handover")) {
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreHandover);
+        } else if (mode == keccak256("before-agreement-switch")) {
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.BeforeAgreementSwitch);
+        } else {
+            revert InvalidCheckMode();
+        }
     }
 
     function check(string memory path, Deployment memory d, Mode mode) public view {
         Config memory config = readConfig(path);
         console2.log("| Check | Result |");
         console2.log("| --- | --- |");
-        uint256 failures = _checkOwners(config, d) + _checkCore(config, d, mode) + _checkWeighting(config, d, mode)
-            + _checkStakeRegistry(config, d) + _checkApplications(config, d, mode);
+        uint256 failures = _checkOwners(config, d, mode) + _checkCore(config, d, mode)
+            + _checkWeighting(config, d, mode) + _checkStakeRegistry(config, d) + _checkApplications(config, d, mode);
         failures += _row(
             "Deployer transaction count",
             vm.getNonce(config.deployer) == expectedDeployNonce(config.identity.useOptimisticIdentityRegistry)
         );
         failures += _row("No Core or Classic kit Honey allowances to stack addresses", _noStackAllowances(config, d));
-        if (mode == Mode.PreCutover) failures += _checkFreshState(d);
+        if (_expectsPaused(mode)) failures += _checkFreshState(d);
         if (failures != 0) revert DisputesChecksFailed(failures);
     }
 
-    function _checkOwners(Config memory c, Deployment memory d) private view returns (uint256 failures) {
-        failures += _owner("Core owner", d.core, c.dao);
-        failures += _owner("Sortition owner", d.sortition, c.dao);
-        failures += _owner("Classic dispute kit owner", d.disputeKit, c.dao);
-        failures += _owner("Rates converter owner", d.ratesConverter, c.dao);
-        failures += _owner("StakeRegistry owner", d.stakeRegistry, c.dao);
-        failures += _owner("Identity registry owner", d.identityRegistry, c.dao);
-        failures += _owner("Optimistic executor owner", d.executor, c.dao);
-        failures += _owner("Optimistic adapter owner", d.optimisticAdapter, c.dao);
-        failures += _owner("Content challenge owner", d.contentManager, c.dao);
+    function _checkOwners(Config memory c, Deployment memory d, Mode mode) private view returns (uint256 failures) {
+        address owner = mode == Mode.PreHandover ? c.deployer : c.dao;
+        address pending = mode == Mode.PreHandover ? c.dao : address(0);
+        failures += _owner("Core owner", d.core, owner, pending);
+        failures += _owner("Sortition owner", d.sortition, owner, pending);
+        failures += _owner("Classic dispute kit owner", d.disputeKit, owner, pending);
+        failures += _owner("Rates converter owner", d.ratesConverter, owner, pending);
+        failures += _owner("StakeRegistry owner", d.stakeRegistry, owner, pending);
+        failures += _owner("Identity registry owner", d.identityRegistry, c.dao, address(0));
+        failures += _owner("Optimistic executor owner", d.executor, owner, pending);
+        failures += _owner("Optimistic adapter owner", d.optimisticAdapter, owner, pending);
+        failures += _owner("Content challenge owner", d.contentManager, owner, pending);
         failures += _row("Core guardian", KlerosCore(payable(d.core)).guardian() == c.guardian && c.guardian == c.dao);
         failures += _row(
             "Randomness owner and consumer",
             IDisputesRandomnessGovernance(c.rng).owner() == c.dao
-                && IDisputesRandomnessGovernance(c.rng).consumer() == d.sortition
+                && IDisputesRandomnessGovernance(c.rng).consumer()
+                    == (mode == Mode.PreHandover ? address(0) : d.sortition)
         );
     }
 
-    function _owner(string memory label, address target, address dao) private view returns (uint256) {
+    function _owner(string memory label, address target, address expected, address pending)
+        private
+        view
+        returns (uint256)
+    {
         IOwnedDisputesComponent owned = IOwnedDisputesComponent(target);
-        return _row(label, target.code.length > 0 && owned.owner() == dao && owned.pendingOwner() == address(0));
+        return _row(label, target.code.length > 0 && owned.owner() == expected && owned.pendingOwner() == pending);
+    }
+
+    function _expectsPaused(Mode mode) private pure returns (bool) {
+        return mode == Mode.PreHandover || mode == Mode.PreCutover;
     }
 
     function _checkCore(Config memory c, Deployment memory d, Mode mode) private view returns (uint256 failures) {
@@ -102,8 +123,8 @@ contract CheckDisputes is DisputesConfig {
             "Classic kit proxy and implementation initialization", d.disputeKit, d.disputeKitImplementation
         );
         failures += _row(
-            mode == Mode.PreCutover ? "Core staking paused before cutover" : "Core readiness",
-            core.paused() == (mode == Mode.PreCutover) && !core.arbitrationPaused()
+            _expectsPaused(mode) ? "Core staking paused before cutover" : "Core readiness",
+            core.paused() == _expectsPaused(mode) && !core.arbitrationPaused()
                 && core.arbitrationPauseGracePeriodEnd() < block.timestamp
         );
         failures += _row(
@@ -205,9 +226,9 @@ contract CheckDisputes is DisputesConfig {
                 && sortition.treeBranching(AUTOMATION) == c.core.treeBranching
         );
         failures += _row(
-            mode == Mode.PreCutover ? "Weighting installed before stake" : "Stake weighting frozen",
+            _expectsPaused(mode) ? "Weighting installed before stake" : "Stake weighting frozen",
             address(sortition.stakeWeightStrategy()) == d.weighting
-                && (mode == Mode.PreCutover
+                && (_expectsPaused(mode)
                         ? !sortition.stakingStarted() && sortition.totalStaked() == 0
                         : sortition.stakingStarted())
         );
@@ -331,7 +352,7 @@ contract CheckDisputes is DisputesConfig {
         IDisputesAgreementSettings app = IDisputesAgreementSettings(c.app);
         uint256 id = app.getCurrentSettingId();
         (address arbitrator, address cashier, string memory title, bytes memory content) = app.getSetting(id);
-        if (mode == Mode.PreCutover) {
+        if (mode != Mode.PostCutover) {
             return _row(
                 "Agreement remains on the incumbent setting",
                 arbitrator != adapter
@@ -353,7 +374,7 @@ contract CheckDisputes is DisputesConfig {
     }
 
     function _noStackAllowances(Config memory c, Deployment memory d) private view returns (bool) {
-        address[24] memory spenders = [
+        address[25] memory spenders = [
             c.deployer,
             c.dao,
             c.rng,
@@ -374,6 +395,7 @@ contract CheckDisputes is DisputesConfig {
             d.optimisticAdapter,
             d.optimisticIdentityRegistry,
             d.ratesConverter,
+            d.readinessGuard,
             d.sortition,
             d.sortitionImplementation,
             d.stakeRegistry,

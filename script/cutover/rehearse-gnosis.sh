@@ -52,14 +52,23 @@ trap cleanup EXIT
 for ((attempt = 0; attempt < 150; attempt++)); do
   endpoint="$(awk '/^Listening on 127[.]0[.]0[.]1:[0-9]+$/ { print $3; exit }' "$output/anvil.log")"
   if [[ -n "$endpoint" ]]; then
-    forge test --match-path test/GnosisDisputesCutoverRehearsal.t.sol --fork-url "http://$endpoint" --no-storage-caching -vvv 2>&1 | tee "$output/forge.log"
-    for phase in handover enable-staking switch; do
-      awk -v marker="  Fork-only $phase EVMScript bytes" '$0 == marker { getline; print $1; exit }' \
-        "$output/forge.log" > "$output/cutover-fork-$phase.hex"
-      if [[ ! -s "$output/cutover-fork-$phase.hex" ]]; then
-        echo "Forge did not log the fork-only $phase payload" >&2
-        exit 1
+    for mode in three-phase combined; do
+      combined=false
+      phases=(handover enable-staking switch)
+      if [[ "$mode" == combined ]]; then
+        combined=true
+        phases=(handover switch)
       fi
+      GNOSIS_CUTOVER_COMBINED="$combined" forge test --match-path test/GnosisDisputesCutoverRehearsal.t.sol \
+        --fork-url "http://$endpoint" --no-storage-caching -vvv 2>&1 | tee "$output/forge-$mode.log"
+      for phase in "${phases[@]}"; do
+        awk -v marker="  Fork-only $phase EVMScript bytes" '$0 == marker { getline; print $1; exit }' \
+          "$output/forge-$mode.log" > "$output/cutover-fork-$mode-$phase.hex"
+        if [[ ! -s "$output/cutover-fork-$mode-$phase.hex" ]]; then
+          echo "Forge did not log the fork-only $mode $phase payload" >&2
+          exit 1
+        fi
+      done
     done
     exit
   fi
