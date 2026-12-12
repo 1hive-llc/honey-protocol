@@ -152,9 +152,10 @@ dispute policies and [ruling order](dispute-rulings.md) in the vote.
   allowlists. It can rotate StakeRegistry managers and adapter permissions
   within their contract rules. Existing locks stay with the manager that
   made them. Keep the deployed adapters authorized while they serve open
-  cases. An unavailable adapter or a paused, misconfigured or restricted
-  token path can prevent timely arbitration and leave the ordinary default
-  rules in effect.
+  cases. Schedule allowlist, accepted-token and fee-rate changes after open
+  response windows close. An unavailable adapter or a paused, misconfigured or
+  restricted token path can prevent timely arbitration and leave the ordinary
+  default rules in effect.
 - Honey uses a MiniMe controller and transfer controls. Approvals and
   transfers for stake, collateral, fees, appeals and payouts depend on its
   deployed policy. Check the controller and its governance before cutover.
