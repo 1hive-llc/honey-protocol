@@ -177,6 +177,22 @@ contract ContentChallengeManagerTest is Test {
         assertEq(registry.lockedBalanceOf(challenger), 0);
     }
 
+    function testWinningSideReceivesTheRemainderAfterAnOddFee() public {
+        uint256 challengeId = _open();
+        vm.prank(supporterA);
+        manager.fundRestore(challengeId, TARGET, "ipfs://restore");
+        arbitrator.setCost(2 * TARGET - 1);
+        manager.createDispute(challengeId, "ipfs://dispute");
+        arbitrator.rule(0, 2);
+        manager.executeRuling(challengeId);
+        uint256 winnerBefore = token.balanceOf(supporterA);
+        uint256 loserBefore = token.balanceOf(challenger);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Remove, challenger);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Restore, supporterA);
+        assertEq(token.balanceOf(challenger), loserBefore);
+        assertEq(token.balanceOf(supporterA), winnerBefore + 1);
+    }
+
     function testNoRulingReleasesRemainingFundsToOriginalContributors() public {
         uint256 challengeId = _open();
         _fundRestoreFull(challengeId);

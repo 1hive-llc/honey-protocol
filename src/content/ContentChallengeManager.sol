@@ -396,8 +396,8 @@ contract ContentChallengeManager is ReentrancyGuard {
 
         uint256 oppositeNet = remove ? c.restoreFunded - settlement.restoreFee : c.removeFunded - settlement.removeFee;
         bool winner = c.ruling == (remove ? RULING_REMOVE : RULING_RESTORE);
-        if (winner && total > fee) rewardPool = oppositeNet;
-        if (!winner && oppositeNet > 0) lost = true;
+        if (winner) rewardPool = oppositeNet;
+        else lost = true;
     }
 
     /// @dev Cumulative shares distribute rounding dust exactly without exceeding any contribution's principal.
