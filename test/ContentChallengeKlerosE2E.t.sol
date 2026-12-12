@@ -75,6 +75,7 @@ contract ContentChallengeKlerosE2ETest is KlerosCore_TestBase {
         vm.warp(block.timestamp + 1 days);
         uint256 before = hny.balanceOf(challenger);
         manager.executeRuling(challengeId);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Remove, challenger);
         assertGt(hny.balanceOf(challenger), before, "remove-side winner received restore remainder reward");
         (,,,,, ContentChallengeManager.Status status,,,, uint256 ruling) = manager.challenges(challengeId);
         assertEq(uint256(status), uint256(ContentChallengeManager.Status.Settled));

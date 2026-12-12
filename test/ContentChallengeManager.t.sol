@@ -100,16 +100,19 @@ contract ContentChallengeManagerTest is Test {
         assertEq(uint256(status), uint256(ContentChallengeManager.Status.ResponseFunding));
         assertEq(removeFunded, TARGET);
         assertEq(restoreFunded, 0);
-        assertEq(registry.lockedBalanceOf(challenger, StakeContext.CONTENT_CHALLENGE), TARGET);
+        assertEq(registry.withdrawableBalanceOf(challenger), 500 ether - TARGET);
+        assertEq(token.balanceOf(address(manager)), TARGET);
     }
 
     function testDefaultRemoveReleasesChallengerFunds() public {
         uint256 challengeId = _open();
         vm.warp(block.timestamp + RESPONSE_DURATION + 1);
         manager.executeDefault(challengeId);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Remove, challenger);
 
         assertEq(registry.lockedBalanceOf(challenger), 0);
-        assertEq(registry.withdrawableBalanceOf(challenger), 500 ether);
+        assertEq(registry.withdrawableBalanceOf(challenger), 400 ether);
+        assertEq(token.balanceOf(challenger), 100 ether);
         (,,,,, ContentChallengeManager.Status status,,,, uint256 ruling) = manager.challenges(challengeId);
         assertEq(uint256(status), uint256(ContentChallengeManager.Status.Defaulted));
         assertEq(ruling, 1);
@@ -137,10 +140,11 @@ contract ContentChallengeManagerTest is Test {
 
         uint256 before = token.balanceOf(challenger);
         manager.executeRuling(challengeId);
+        _claimAll(challengeId);
 
         assertEq(registry.lockedBalanceOf(challenger), 0);
-        assertEq(registry.withdrawableBalanceOf(challenger), 490 ether); // 500 deposited - 10 fee spent.
-        assertEq(token.balanceOf(challenger) - before, 90 ether); // Restore remaining slashed to winner.
+        assertEq(registry.withdrawableBalanceOf(challenger), 400 ether); // 100 was moved into escrow.
+        assertEq(token.balanceOf(challenger) - before, 180 ether); // Principal and the Restore pool after fees.
         assertEq(registry.lockedBalanceOf(supporterA), 0);
         assertEq(registry.lockedBalanceOf(supporterB), 0);
     }
@@ -154,13 +158,14 @@ contract ContentChallengeManagerTest is Test {
         uint256 beforeA = token.balanceOf(supporterA);
         uint256 beforeB = token.balanceOf(supporterB);
         manager.executeRuling(challengeId);
+        _claimAll(challengeId);
 
         assertEq(registry.lockedBalanceOf(supporterA), 0);
         assertEq(registry.lockedBalanceOf(supporterB), 0);
-        assertEq(registry.withdrawableBalanceOf(supporterA), 494 ether); // 500 - 6 fee.
-        assertEq(registry.withdrawableBalanceOf(supporterB), 496 ether); // 500 - 4 fee.
-        assertEq(token.balanceOf(supporterA) - beforeA, 54 ether);
-        assertEq(token.balanceOf(supporterB) - beforeB, 36 ether);
+        assertEq(registry.withdrawableBalanceOf(supporterA), 440 ether);
+        assertEq(registry.withdrawableBalanceOf(supporterB), 460 ether);
+        assertEq(token.balanceOf(supporterA) - beforeA, 108 ether);
+        assertEq(token.balanceOf(supporterB) - beforeB, 72 ether);
         assertEq(registry.lockedBalanceOf(challenger), 0);
     }
 
@@ -170,13 +175,14 @@ contract ContentChallengeManagerTest is Test {
         manager.createDispute(challengeId, "ipfs://dispute");
         arbitrator.rule(0, 0);
         manager.executeRuling(challengeId);
+        _claimAll(challengeId);
 
         assertEq(registry.lockedBalanceOf(challenger), 0);
         assertEq(registry.lockedBalanceOf(supporterA), 0);
         assertEq(registry.lockedBalanceOf(supporterB), 0);
-        assertEq(registry.withdrawableBalanceOf(challenger), 490 ether);
-        assertEq(registry.withdrawableBalanceOf(supporterA), 494 ether);
-        assertEq(registry.withdrawableBalanceOf(supporterB), 496 ether);
+        assertEq(token.balanceOf(challenger), 90 ether);
+        assertEq(token.balanceOf(supporterA), 54 ether);
+        assertEq(token.balanceOf(supporterB), 36 ether);
     }
 
     function testCannotCreateDisputeUntilRestoreFullyFunded() public {
@@ -228,8 +234,8 @@ contract ContentChallengeManagerTest is Test {
         assertEq(recordedRespondent, respondent);
         assertEq(uint256(status), uint256(ContentChallengeManager.Status.ResponseFunding));
         assertEq(removeFunded, TARGET);
-        assertEq(miniMeRegistry.totalBalanceOf(challenger), TARGET);
-        assertEq(miniMeRegistry.lockedBalanceOf(challenger, StakeContext.CONTENT_CHALLENGE), TARGET);
+        assertEq(miniMeRegistry.withdrawableBalanceOf(challenger), 0);
+        assertEq(hny.balanceOf(address(miniMeManager)), TARGET);
     }
 
     function testApproveAndCallFundsRestoreWithShortfallDeposit() public {
@@ -270,8 +276,64 @@ contract ContentChallengeManagerTest is Test {
 
         (,,,,,,, uint256 restoreFunded,,) = miniMeManager.challenges(1);
         assertEq(restoreFunded, TARGET);
-        assertEq(miniMeRegistry.totalBalanceOf(supporterA), TARGET);
-        assertEq(miniMeRegistry.lockedBalanceOf(supporterA, StakeContext.CONTENT_CHALLENGE), TARGET);
+        assertEq(miniMeRegistry.withdrawableBalanceOf(supporterA), 0);
+        assertEq(hny.balanceOf(address(miniMeManager)), 2 * TARGET);
+    }
+
+    function testPartialRestoreAndRemoveCanBothClaimAfterDefault() public {
+        uint256 challengeId = _open();
+        vm.prank(supporterA);
+        manager.fundRestore(challengeId, 60 ether, "ipfs://restore");
+        vm.warp(block.timestamp + RESPONSE_DURATION + 1);
+        manager.executeDefault(challengeId);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Restore, supporterA);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Remove, challenger);
+
+        assertEq(token.balanceOf(supporterA), 60 ether);
+        assertEq(registry.withdrawableBalanceOf(challenger), 400 ether);
+        assertEq(token.balanceOf(challenger), 100 ether);
+        assertEq(token.balanceOf(address(manager)), 0);
+    }
+
+    function testLastBlockFundingKeepsDisputeWindowOpenThenAllowsRefund() public {
+        uint256 challengeId = _open();
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        _fundRestoreFull(challengeId);
+        vm.warp(block.timestamp + 1);
+        vm.expectRevert(ContentChallengeManager.ResponseWindowOpen.selector);
+        manager.executeDefault(challengeId);
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        manager.executeDefault(challengeId);
+        _claimAll(challengeId);
+        assertEq(registry.withdrawableBalanceOf(challenger), 400 ether);
+        assertEq(token.balanceOf(challenger), 100 ether);
+        assertEq(token.balanceOf(supporterA), 60 ether);
+        assertEq(token.balanceOf(supporterB), 40 ether);
+        assertEq(token.balanceOf(address(manager)), 0);
+    }
+
+    function testWeightedClaimsConservePoolWithNonDivisibleContributions() public {
+        uint256 challengeId = _open();
+        vm.prank(supporterA);
+        manager.fundRestore(challengeId, 60 ether + 1, "ipfs://restore-a");
+        vm.prank(supporterB);
+        manager.fundRestore(challengeId, 40 ether - 1, "ipfs://restore-b");
+        manager.createDispute(challengeId, "ipfs://dispute");
+        arbitrator.rule(0, 2);
+        manager.executeRuling(challengeId);
+        _claimAll(challengeId);
+        assertEq(registry.withdrawableBalanceOf(supporterA) + registry.withdrawableBalanceOf(supporterB), 900 ether);
+        assertEq(token.balanceOf(supporterA) + token.balanceOf(supporterB), 180 ether);
+        assertEq(token.balanceOf(address(manager)), 0);
+
+        vm.expectRevert(ContentChallengeManager.NothingToClaim.selector);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Restore, supporterA);
+    }
+
+    function _claimAll(uint256 challengeId) internal {
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Remove, challenger);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Restore, supporterA);
+        manager.claimContribution(challengeId, ContentChallengeManager.Side.Restore, supporterB);
     }
 
     function _open() internal returns (uint256 challengeId) {
