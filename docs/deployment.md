@@ -104,8 +104,7 @@ unrelated to this stack.
 `npm run test:anvil` exercises the same deploy and check functions with synthetic
 fixtures on a loopback Anvil node. Rehearse the actual governance calls, the
 token/controller, staking, appeals, and the ruling and funding outcomes against
-the separately approved environment. Include the dispute policy text and ruling
-number order in the vote.
+the separately approved environment. Include the dispute policy text and [ruling order](dispute-rulings.md) in the vote.
 
 ## Instances from external factories
 
