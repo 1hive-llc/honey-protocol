@@ -178,6 +178,19 @@
     },
     {
       "type": "function",
+      "name": "arbitrableWhitelistCount",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "arbitrableWhitelistEnabled",
       "inputs": [],
       "outputs": [
@@ -937,6 +950,42 @@
     },
     {
       "type": "function",
+      "name": "getCurrentCourtParams",
+      "inputs": [
+        {
+          "name": "_courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct KlerosCore.AdditionalCourtParams",
+          "components": [
+            {
+              "name": "hiddenVotes",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "jurorsForCourtJump",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "timesPerPeriod",
+              "type": "uint256[4]",
+              "internalType": "uint256[4]"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "getDisputeFeeToken",
       "inputs": [
         {
@@ -1609,6 +1658,25 @@
           "type": "address",
           "indexed": true,
           "internalType": "contract IArbitrableV2"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ArbitrableWhitelistChanged",
+      "inputs": [
+        {
+          "name": "arbitrable",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "allowed",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
         }
       ],
       "anonymous": false
@@ -2416,6 +2484,7 @@
     "appealPeriod(uint256)": "0xafe15cfb",
     "appealWithToken(uint256,uint256,bytes,uint256)": "0xe00cc6bc",
     "arbitrableWhitelist(address)": "0xb44d573c",
+    "arbitrableWhitelistCount()": "0xf1981e21",
     "arbitrableWhitelistEnabled()": "0xb2995659",
     "arbitrationCost(bytes)": "0xf7434ea9",
     "arbitrationCost(bytes,address)": "0xd98493f6",
@@ -2449,6 +2518,7 @@
     "getAdditionalCourtParams(uint96,uint256)": "0xd45cfbb5",
     "getCourtAndDisputeKitJumps(uint256)": "0x4159ad88",
     "getCourtParametersIndex(uint256,uint256)": "0x08e9038c",
+    "getCurrentCourtParams(uint96)": "0x1b46c9fd",
     "getDisputeFeeToken(uint256)": "0xf3d55f4c",
     "getDisputeKitsLength()": "0xd4d1d76a",
     "getNumberOfRounds(uint256)": "0xfc6f8f16",

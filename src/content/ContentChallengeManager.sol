@@ -76,6 +76,7 @@ contract ContentChallengeManager is ReentrancyGuard {
     uint256 public sideFundingTarget;
     uint64 public responseDuration;
     uint256 public nextChallengeId = 1;
+    uint256 public intentExecutorCount;
 
     mapping(address executor => bool enabled) public intentExecutors;
     mapping(uint256 challengeId => Challenge challenge) public challenges;
@@ -180,7 +181,10 @@ contract ContentChallengeManager is ReentrancyGuard {
 
     function setIntentExecutor(address executor, bool enabled) external onlyOwner {
         if (executor == address(0)) revert ZeroAddress();
+        if (intentExecutors[executor] == enabled) return;
         intentExecutors[executor] = enabled;
+        if (enabled) ++intentExecutorCount;
+        else --intentExecutorCount;
         emit IntentExecutorSet(executor, enabled);
     }
 

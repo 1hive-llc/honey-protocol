@@ -837,6 +837,25 @@
     },
     {
       "type": "function",
+      "name": "treeBranching",
+      "inputs": [
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "unlockStake",
       "inputs": [
         {
@@ -1341,6 +1360,7 @@
     "stakeWeightStrategy()": "0x32718d8f",
     "stakingStarted()": "0x6b6f0170",
     "totalStaked()": "0x817b1cd2",
+    "treeBranching(uint96)": "0x1fffba65",
     "unlockStake(address,uint256)": "0x965af6c7",
     "upgradeToAndCall(address,bytes)": "0x4f1ef286",
     "validateStake(address,uint96,uint256,bool,address)": "0xc7c1cfe2",

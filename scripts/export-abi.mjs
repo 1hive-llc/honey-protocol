@@ -14,6 +14,7 @@ const vendor = 'vendor/kleros-v2/contracts/src';
 const upstream = [
   `${vendor}/arbitration/KlerosCore.sol`,
   `${vendor}/arbitration/SortitionModule.sol`,
+  `${vendor}/arbitration/RatesConverter.sol`,
   `${vendor}/arbitration/dispute-kits/DisputeKitClassic.sol`,
   `${vendor}/honey/HoneyStakeWeightStrategy.sol`,
 ];

@@ -747,6 +747,11 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
         weight = sortitionSumTrees[CourtID.wrap(courtID).toTreeKey()].stakeOf(SortitionTrees.toStakePathID(identity, courtID));
     }
 
+    /// @notice Reports the configured tree branching factor.
+    function treeBranching(uint96 courtId) external view returns (uint256) {
+        return sortitionSumTrees[CourtID.wrap(courtId).toTreeKey()].K;
+    }
+
     /// @notice Converts sortition extradata into K value of sortition tree.
     /// @param _extraData Sortition extra data.
     /// @return K The value of K.

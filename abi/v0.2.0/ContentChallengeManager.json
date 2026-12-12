@@ -407,6 +407,19 @@
     },
     {
       "type": "function",
+      "name": "intentExecutorCount",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "intentExecutors",
       "inputs": [
         {
@@ -1107,6 +1120,7 @@
     "executeRuling(uint256)": "0x8bb04875",
     "fundRestore(uint256,uint256,string)": "0xa7d871af",
     "fundRestoreFor(uint256,address,uint256,string)": "0x63778f74",
+    "intentExecutorCount()": "0xa4eb702b",
     "intentExecutors(address)": "0x18a89ff6",
     "lockId(uint256,uint8,address)": "0xe7078177",
     "nextChallengeId()": "0xfc67aa50",

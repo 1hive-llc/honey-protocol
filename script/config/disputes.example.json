@@ -1,0 +1,78 @@
+{
+  "agreement": {
+    "app": "0x0000000000000000000000000000000000001001",
+    "content": "0x73796e74686574696320706f6c696379",
+    "previousArbitrator": "0x0000000000000000000000000000000000001002",
+    "previousSettingId": 0,
+    "title": "Synthetic Disputes setting"
+  },
+  "automation": {
+    "alpha": 5000,
+    "feePerKeeper": 10000000000000000,
+    "hiddenVotes": false,
+    "keepersForAppealJump": 7,
+    "minStake": 100000000000000000,
+    "periods": [
+      60,
+      120,
+      180,
+      240
+    ]
+  },
+  "chainId": 31337,
+  "content": {
+    "responseDuration": 172800,
+    "sideFundingTarget": 25000000000000000000,
+    "treasury": "0x0000000000000000000000000000000000001003"
+  },
+  "core": {
+    "automationKeepers": 3,
+    "classicKit": 1,
+    "feeRate": 100000000000000000,
+    "feeRateDecimals": 18,
+    "humanKeepers": 5,
+    "maxDrawingTime": 300,
+    "maxStakePerKeeper": 1000000000000000000000,
+    "maxTotalStaked": 100000000000000000000000,
+    "minStakingTime": 60,
+    "treeBranching": 5
+  },
+  "dao": "0x0000000000000000000000000000000000001004",
+  "deployer": "0x0000000000000000000000000000000000001005",
+  "executor": {
+    "challengeDuration": 86400,
+    "challengerBond": 10000000000000000000,
+    "executionWindow": 259200,
+    "finalityDelay": 7200,
+    "metadataURI": "ipfs://synthetic-policy",
+    "responseDuration": 86400,
+    "submitterBond": 10000000000000000000
+  },
+  "guardian": "0x0000000000000000000000000000000000001004",
+  "honey": "0x0000000000000000000000000000000000001006",
+  "human": {
+    "alpha": 5000,
+    "feePerKeeper": 20000000000000000,
+    "hiddenVotes": true,
+    "keepersForAppealJump": 511,
+    "minStake": 100000000000000000,
+    "periods": [
+      60,
+      120,
+      180,
+      240
+    ]
+  },
+  "identity": {
+    "applicationBond": 10000000000000000000,
+    "challengeBond": 10000000000000000000,
+    "challengeDuration": 86400,
+    "exitDelay": 172800,
+    "responseBond": 10000000000000000000,
+    "responseDuration": 86400,
+    "useOptimisticIdentityRegistry": false
+  },
+  "minimumFeePot": 1000000000000000000,
+  "rng": "0x0000000000000000000000000000000000001007",
+  "wrappedNative": "0x0000000000000000000000000000000000001008"
+}
