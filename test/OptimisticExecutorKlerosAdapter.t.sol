@@ -99,6 +99,15 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
         assertEq(adapter.feePotBalance(), startingBalance - fee);
     }
 
+    function testExecutorRoutesEvidenceThroughItsOwnDispute() public {
+        vm.expectEmit(true, true, false, true, address(adapter));
+        emit KlerosOptimisticArbitratorAdapter.EvidenceSubmitted(0, submitter, bytes("ipfs://defense"));
+        vm.expectEmit(true, true, false, true, address(adapter));
+        emit KlerosOptimisticArbitratorAdapter.EvidenceSubmitted(0, challenger, bytes("ipfs://challenge"));
+        _scheduleChallengeAndDispute();
+        assertEq(adapter.disputeRequester(0), address(executor));
+    }
+
     function testUnavailableArbitrationRefundsTimelyDefense() public {
         uint256 balance = adapter.feePotBalance();
         vm.prank(owner);

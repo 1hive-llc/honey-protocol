@@ -61,6 +61,7 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
     uint256 public disputeRequesterCount;
 
     mapping(uint256 localDisputeId => DisputeLink link) public disputes;
+    mapping(uint256 localDisputeId => address requester) public disputeRequester;
     mapping(uint256 klerosDisputeId => uint256 localDisputeId) public localDisputeByKlerosDispute;
 
     modifier onlyOwner() {
@@ -104,7 +105,7 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
 
     function withdrawFeeToken(address recipient, uint256 amount) external onlyOwner {
         if (recipient == address(0)) revert ZeroAddress();
-        feeToken.transfer(recipient, amount);
+        feeToken.safeTransfer(recipient, amount);
     }
 
     function setDisputeRequester(address requester, bool allowed) external onlyOwner {
@@ -141,12 +142,15 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
         uint256 klerosDisputeId = klerosCore.createDispute(numberOfChoices, automationCourtExtraData, feeToken, cost);
         localDisputeId = nextLocalDisputeId++;
         disputes[localDisputeId].klerosDisputeId = klerosDisputeId;
+        disputeRequester[localDisputeId] = msg.sender;
         localDisputeByKlerosDispute[klerosDisputeId] = localDisputeId;
 
         emit KlerosDisputeCreated(localDisputeId, klerosDisputeId, msg.sender, metadata);
     }
 
     function submitEvidence(uint256 disputeId, address submitter, bytes calldata evidence) external {
+        if (disputeId >= nextLocalDisputeId) revert DisputeNotFound();
+        if (msg.sender != disputeRequester[disputeId]) revert RequesterOnly();
         emit EvidenceSubmitted(disputeId, submitter, evidence);
     }
 
