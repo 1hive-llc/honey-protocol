@@ -137,8 +137,9 @@ DISPUTES_CHECK_MODE=post-cutover forge script script/CheckDisputes.s.sol:CheckDi
 Save the checker tables with the deployment record. The pre-handover check
 expects the deployer to own the staged contracts with the DAO nominated and
 the randomness consumer unset. The pre-cutover check
-expects paused staking, untouched case counters, fully backed ledger deposits,
-an empty delayed stake queue, no stake and the incumbent Agreement setting.
+expects paused staking, fully backed ledger deposits, an empty delayed stake
+queue, no stake and the incumbent Agreement setting. Members can schedule
+executor actions and open content challenges during this stage.
 The before-Agreement-switch check expects DAO ownership, active staking with
 frozen weighting and the incumbent setting. The post-cutover check expects
 enabled staking, a frozen weighting strategy and the new Agreement setting. It allows stake and application activity. All modes
@@ -179,6 +180,23 @@ dispute policies and [ruling order](dispute-rulings.md) in the vote.
   occupies that slot, and the opening requester submits evidence through the
   optimistic adapter. The contracts expose no third-party evidence channel.
   Content dispute metadata comes from its opener.
+- The DAO must keep round-zero fees at or below the relevant bonds while
+  challenges are open. A later increase can put defense above the cap while an
+  affordable opening quote still permits the ordinary default, including bond
+  forfeiture or loss of membership.
+- An above-cap fee also blocks execution after a winning ruling. The action may
+  expire and its bond can be recovered, while the fee remains spent. Pending
+  identity applications and favorable rulings wait for an affordable quote,
+  with their bonds locked during the wait.
+- A challenge opened above the cap closes neutrally on default and returns
+  the challenger's bond. Repeated challenges can stop an action or delay a
+  member's exit. A zero-bond executor agreement cannot execute with a positive
+  quote.
+- Deployment attestation depends on the reviewer running the simulation and
+  scanner from reviewed source, and on complete receipts and logs from the RPC.
+  The digest detects changes to the report fields. The reviewer cross-checks
+  with a second independent public RPC. State checks complement logs for
+  changes that emit no event.
 - The DAO controls Core, sortition and the kit upgrades, pause powers,
   arbitrary Core and kit owner calls, fee rates, Disputes parameters and
   allowlists. It can rotate StakeRegistry managers and adapter permissions
