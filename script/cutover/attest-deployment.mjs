@@ -7,6 +7,7 @@ const URL = 'https://gnosis-rpc.publicnode.com';
 const ZERO = '0x' + '0'.repeat(40);
 const HEX = /^0x(?:[0-9a-f]{2})*$/i;
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
+const IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 const keys = [
   'agreementAdapter', 'approveAndCallAdapter', 'contentManager', 'core', 'coreImplementation', 'delegationRegistry',
   'disputeKit', 'disputeKitImplementation', 'eligibility', 'executor', 'identityRegistry', 'optimisticAdapter',
@@ -35,7 +36,7 @@ export function contextHash(config, addresses, policy) {
     '([' + policy.keepers.join(',') + '],' + policy.minimumKeepers + ',' + policy.minimumStake + ')'));
 }
 
-function expectedCreations(enabled) {
+export function expectedCreations(enabled) {
   return [
     'coreImplementation', 'sortitionImplementation', 'disputeKitImplementation', 'ratesConverter',
     'sortition', 'disputeKit', 'core', 'stakeRegistry', 'optimisticAdapter',
@@ -47,10 +48,16 @@ function expectedCreations(enabled) {
 
 export async function attest({rpc, config, addresses, policy, expected, broadcast, throughBlock}) {
   const through = BigInt(throughBlock);
-  const [chainId, anchor, nonce, deployerCode] = await rpc([
-    ['eth_chainId', []], ['eth_getBlockByNumber', [quantity(through), false]],
-    ['eth_getTransactionCount', [config.deployer, quantity(through)]], ['eth_getCode', [config.deployer, quantity(through)]],
+  const [chainId, finalized] = await rpc([
+    ['eth_chainId', []], ['eth_getBlockByNumber', ['finalized', false]],
   ]);
+  requireThat(finalized && through <= BigInt(finalized.number), 'Choose a pinned finalized block');
+  const [anchor, nonce, deployerCode] = await rpc([
+    ['eth_getBlockByNumber', [quantity(through), false]],
+    ['eth_getTransactionCount', [config.deployer, quantity(through)]],
+    ['eth_getCode', [config.deployer, quantity(through)]],
+  ]);
+  requireThat(expected !== broadcast && expected.transactions.every((entry) => !entry.hash), 'Independent Forge dry-run required');
   const deployer = lower(config.deployer);
   const dao = lower(config.dao);
   const optimistic = config.identity.useOptimisticIdentityRegistry;
@@ -65,7 +72,7 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
   requireThat(keepers.every((address) => ADDRESS.test(address) && address !== ZERO) && new Set(keepers).size === keepers.length, 'Invalid Keeper list');
   requireThat(Object.values(supplied).every((address) => ADDRESS.test(address)), 'Invalid stack addresses');
 
-  const expectedTxs = expected.transactions;
+  const expectedTxs = [...expected.transactions].sort((a, b) => Number(BigInt(a.transaction.nonce) - BigInt(b.transaction.nonce)));
   const broadcastTxs = broadcast.transactions;
   requireThat(expectedTxs.length === Number(BigInt(nonce)) && broadcastTxs.length === expectedTxs.length, 'Incorrect deployment transaction count');
   const hashes = broadcastTxs.map((entry) => lower(entry.hash));
@@ -73,21 +80,37 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
   const envelopes = await rpc(hashes.flatMap((hash) => [
     ['eth_getTransactionByHash', [hash]], ['eth_getTransactionReceipt', [hash]],
   ]));
+  // Foundry may list broadcast results in completion order. Pair each receipt with
+  // its queried hash, then reconcile the chain's sender nonces with the reviewed plan.
+  const byNonce = new Map();
+  for (const [i, hash] of hashes.entries()) {
+    const actual = envelopes[2 * i];
+    const receipt = envelopes[2 * i + 1];
+    requireThat(actual && receipt && lower(actual.hash) === hash && lower(receipt.transactionHash) === hash,
+      'Missing deployment transaction or receipt for ' + hash);
+    const nonce = BigInt(actual.nonce);
+    requireThat(!byNonce.has(nonce), 'Repeated deployment transaction nonce');
+    byNonce.set(nonce, {actual, receipt, hash});
+  }
   const creationKeys = expectedCreations(optimistic);
   const deploymentByHash = new Map();
   let start;
   let priorBlock;
   for (const [i, expectedEntry] of expectedTxs.entries()) {
     const plan = expectedEntry.transaction;
-    const actual = envelopes[2 * i];
-    const receipt = envelopes[2 * i + 1];
-    const hash = hashes[i];
-    requireThat(actual && receipt && lower(actual.hash) === hash && lower(receipt.transactionHash) === hash
-      && lower(actual.from) === deployer && lower(receipt.from) === deployer && BigInt(actual.nonce) === BigInt(i)
-      && BigInt(plan.nonce) === BigInt(i) && lower(plan.from) === deployer
-      && lower(actual.to) === lower(plan.to) && lower(actual.input) === lower(plan.input ?? plan.data)
-      && BigInt(actual.value ?? 0) === BigInt(plan.value ?? 0) && BigInt(receipt.status) === 1n,
-    'Transaction does not match the independently simulated deploy at nonce ' + i);
+    const deployment = byNonce.get(BigInt(i));
+    requireThat(deployment, 'Missing deployment transaction at nonce ' + i);
+    const {actual, receipt, hash} = deployment;
+    const differences = [
+      ['sender', lower(actual.from) === deployer && lower(receipt.from) === deployer && lower(plan.from) === deployer],
+      ['nonce', BigInt(actual.nonce) === BigInt(i) && BigInt(plan.nonce) === BigInt(i)],
+      ['target', lower(actual.to) === lower(plan.to)],
+      ['input', lower(actual.input) === lower(plan.input ?? plan.data)],
+      ['value', BigInt(actual.value ?? 0) === BigInt(plan.value ?? 0)],
+      ['receipt status', BigInt(receipt.status) === 1n],
+    ].filter(([, matches]) => !matches).map(([field]) => field);
+    requireThat(differences.length === 0,
+      'Transaction does not match the independently simulated deploy at nonce ' + i + ': ' + differences.join(', '));
     const height = BigInt(receipt.blockNumber);
     requireThat(height <= through && BigInt(actual.blockNumber) === height
       && (priorBlock === undefined || height >= priorBlock) && lower(receipt.blockHash) === lower(actual.blockHash),
@@ -129,6 +152,7 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
   const staked = topic('StakeSet(address,uint256,uint256,uint256)');
   const deposit = topic('Deposited(address,uint256)');
   const withdrawal = topic('Withdrawn(address,uint256)');
+  const honeyIntent = topic('HoneyIntentExecuted(address,uint8,uint256,bytes)');
   const identityBond = topic('honey-v2.stake-context.identity-bond');
   const managerApproved = topic('ManagerApproved(address,bytes32,address,uint256)');
   const allocated = topic('Allocated(address,bytes32,bytes32,uint256)');
@@ -145,7 +169,10 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
     [supplied.core, supplied.coreImplementation], [supplied.disputeKit, supplied.disputeKitImplementation],
     [supplied.sortition, supplied.sortitionImplementation],
   ]);
-  const initializedProxies = new Set();
+  const implementationWords = await rpc([...implementations.keys()].map((proxy) =>
+    ['eth_getStorageAt', [proxy, IMPLEMENTATION_SLOT, quantity(through)]]));
+  requireThat([...implementations.values()].every((implementation, i) =>
+    implementation === topicAddress(lower(implementationWords[i]))), 'Unexpected proxy implementation slot');
   const protectedAddresses = stack.map(pad);
   const honey = lower(config.honey);
   const logRows = [];
@@ -172,7 +199,19 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
   const applications = new Map();
   const applicationLocks = new Set();
   let enabled = false;
-  const permittedTransfers = new Set();
+  const movements = new Map();
+  const allowances = new Map();
+  const deposits = new Map();
+  const balances = new Map();
+  const keyFor = (hash, from, to, amount) => [hash, from, to, amount].join(':');
+  const increment = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+  const consume = (map, key) => {
+    const count = map.get(key);
+    if (!count) return false;
+    if (count === 1) map.delete(key);
+    else map.set(key, count - 1);
+    return true;
+  };
   const seenLogs = new Set();
   for (const log of logs) {
     requireThat(!log.removed, 'Reorged deployment log');
@@ -185,13 +224,14 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
     const reject = (reason) => { throw new Error(reason + ' at ' + address + ' in ' + hash); };
     seenLogs.add(hash + ':' + log.logIndex);
     if (address === honey) {
-      if (event === approval) reject('Honey allowance from a stack address');
-      if (event === transfer) {
-        if (!enabled) reject('Honey moved into or out of the stack before staking was enabled');
-        // Transfer logs precede StakeSet, Deposited or Withdrawn in regular calls.
-        continue;
+      const key = keyFor(hash, first, second, BigInt(log.data));
+      if (event === transfer) increment(movements, key);
+      else if (event === approval && first === supplied.approveAndCallAdapter && second === supplied.stakeRegistry) {
+        increment(allowances, key);
+      } else {
+        reject('Honey allowance from a stack address');
       }
-      reject('Unexpected Honey event');
+      continue;
     }
 
     if (nominations.has(event)) {
@@ -209,14 +249,11 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
       handoverTx ??= hash;
       accepted.add(address);
     } else if (event === upgrades) {
-      if (!deployment || deployment.creation !== address || implementations.get(address) !== first
-        || initializedProxies.has(address)) {
-        reject('Unexpected proxy implementation change');
-      }
-      initializedProxies.add(address);
+      // The vendored proxy constructors initialize the ERC-1967 slot without emitting Upgraded.
+      reject('Unexpected proxy implementation change');
     } else if (event === verified || event === linked) {
       if (optimistic || deployment || address !== supplied.identityRegistry
-        || accepted.size !== owners.size || !keepers.includes(first)) {
+        || accepted.size !== owners.size || handoverTx !== hash || !keepers.includes(first)) {
         reject('Unexpected identity enrollment');
       }
       if (event === verified && !enrolled.has(first)) enrolled.set(first, hash);
@@ -245,49 +282,77 @@ export async function attest({rpc, config, addresses, policy, expected, broadcas
         applications.delete(id);
       }
     } else if (event === unpaused && address === supplied.core) {
-      if (deployment || enabled || accepted.size !== owners.size) reject('Unexpected staking activation');
+      if (deployment || enabled || accepted.size !== owners.size || hash === handoverTx
+        || (!optimistic && enrolled.size !== keepers.length)) reject('Unexpected staking activation');
       enabled = true;
-    } else if ((address === supplied.sortition && event === staked)
-      || (address === supplied.stakeRegistry && [deposit, withdrawal].includes(event))) {
+    } else if (address === supplied.sortition && event === staked) {
       if (!enabled || deployment) reject('Stake movement before staking was enabled');
-      permittedTransfers.add(hash + ':' + (address === supplied.sortition ? supplied.core : supplied.stakeRegistry));
-    } else if (!deployment) {
+      const balance = BigInt('0x' + log.data.slice(-64));
+      const delta = balance - (balances.get(first) ?? 0n);
+      balances.set(first, balance);
+      if (delta !== 0n) {
+        const [from, to] = delta > 0n ? [first, supplied.core] : [supplied.core, first];
+        if (!consume(movements, keyFor(hash, from, to, delta > 0n ? delta : -delta))) {
+          reject('Stake event does not match a Honey transfer');
+        }
+      }
+    } else if (address === supplied.stakeRegistry && event === deposit) {
+      // The deposit event identifies its beneficiary. The payer may be the callback adapter.
+      const amount = BigInt(log.data);
+      if (!consume(movements, keyFor(hash, first, address, amount))) {
+        const approvalKey = keyFor(hash, supplied.approveAndCallAdapter, address, amount);
+        if (!consume(movements, approvalKey) || !consume(allowances, approvalKey)
+          || !consume(movements, keyFor(hash, first, supplied.approveAndCallAdapter, amount))) {
+          reject('Deposit does not match its Honey transfers and allowance');
+        }
+        increment(deposits, keyFor(hash, first, supplied.approveAndCallAdapter, amount));
+      }
+    } else if (address === supplied.approveAndCallAdapter && event === honeyIntent) {
+      const amount = BigInt('0x' + log.data.slice(2, 66));
+      if (!consume(deposits, keyFor(hash, first, address, amount))) reject('Honey intent does not match its deposit');
+    } else if (address === supplied.stakeRegistry && event === withdrawal) {
+      if (!consume(movements, keyFor(hash, address, first, BigInt(log.data)))) {
+        reject('Withdrawal does not match a Honey transfer');
+      }
+    } else if (!deployment && address !== supplied.delegationRegistry
+      && !(address === supplied.stakeRegistry && event === managerApproved)) {
       reject('Event outside the permitted deployment and cutover sequence');
     }
   }
-  for (const log of logs) {
-    if (lower(log.address) !== honey || lower(log.topics[0]) !== transfer) continue;
-    for (const address of log.topics.slice(1, 3).map((word) => topicAddress(lower(word)))) {
-      if (stack.includes(address) && !permittedTransfers.has(lower(log.transactionHash) + ':' + address)) {
-        throw new Error('Unexpected Honey movement for ' + address + ' in ' + log.transactionHash);
-      }
-    }
+  requireThat(allowances.size === 0 && deposits.size === 0, 'Honey allowance outside a completed deposit');
+  for (const key of movements.keys()) {
+    const [hash, from] = key.split(':');
+    // The receiving contract cannot prevent an unrelated wallet from sending it Honey.
+    requireThat(!stack.includes(from), 'Unexpected Honey movement for ' + from + ' in ' + hash);
   }
   for (const [hash, {receipt}] of deploymentByHash) {
     for (const log of receipt.logs) {
       if (stack.includes(lower(log.address))) requireThat(seenLogs.has(hash + ':' + log.logIndex), 'Receipt log missing from range scan');
     }
   }
-  requireThat(nominated.size === owners.size && initializedProxies.size === implementations.size
-    && (accepted.size === 0 || accepted.size === owners.size)
+  requireThat(nominated.size === owners.size
+    && (accepted.size === 0 || (accepted.size === owners.size && (optimistic || enrolled.size === keepers.length)))
     && [...enrolled.values()].every((state) => state === 'complete')
     && applicationLocks.size === 0, 'Incomplete deployment, handover or enrollment events');
   const [finalAnchor] = await rpc([['eth_getBlockByNumber', [quantity(through), false]]]);
   requireThat(lower(finalAnchor?.hash) === lower(anchor.hash), 'Attested block changed during the scan');
-  return { passed: true, blockNumber: Number(through), blockHash: lower(anchor.hash), context: contextHash(config, supplied, policy) };
+  const blockHash = lower(anchor.hash);
+  const context = contextHash(config, supplied, policy);
+  const outputHash = cast('keccak', cast('abi-encode', 'record(bytes32,uint256,bytes32,bool)', blockHash, String(through), context, 'true'));
+  return { blockHash, blockNumber: Number(through), context, outputHash, passed: true };
 }
 
-function publicRpc() {
+export function rpcReader(url = URL, interval = 650) {
   let id = 0;
   let sent = false;
   return async (requests) => {
     const result = [];
     for (let i = 0; i < requests.length; i += 12) {
       const calls = requests.slice(i, i + 12).map(([method, params]) => ({ id: ++id, method, params, jsonrpc: '2.0' }));
-      if (sent) await sleep(650);
+      if (sent) await sleep(interval);
       sent = true;
       for (let retry = 0; ; ++retry) {
-        const response = await fetch(URL, {
+        const response = await fetch(url, {
           method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(calls),
           signal: AbortSignal.timeout(45_000),
         });
@@ -320,7 +385,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
   const result = await attest({
-    rpc: publicRpc(), config: read(config), addresses: read(addresses), policy: read(policy),
+    rpc: rpcReader(), config: read(config), addresses: read(addresses), policy: read(policy),
     expected: read(expected), broadcast: read(broadcast), throughBlock,
   });
   console.log(JSON.stringify(result, null, 2));

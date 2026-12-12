@@ -12,6 +12,7 @@ revert_strings = "strip"
 fs_permissions = [
     { access = "read", path = "./test/fixtures/agreement/artifacts" },
     { access = "read", path = "./script/config" },
+    { access = "read", path = "./cache/disputes-local" },
     { access = "read-write", path = "./cache/disputes-test-addresses.json" },
     { access = "read-write", path = "./cache/disputes-test-variant.json" },
 ]

@@ -1,147 +1,138 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import test from 'node:test';
-import { attest, contextHash } from '../script/cutover/attest-deployment.mjs';
+import { resolve } from 'node:path';
+import { actor, anvil, cast, deployStack, fixtureConfig, writeJson } from './helpers/disputes-anvil.mjs';
 
-const word = (value, length = 64) => '0x' + Number(value).toString(16).padStart(length, '0');
-const address = (value) => word(value, 40);
-const signature = (name) => execFileSync('cast', ['keccak', name], { encoding: 'utf8' }).trim();
-const nomination = signature('OwnershipTransferStarted(address,address)');
-const acceptance = signature('OwnershipTransferred(address,address)');
-const upgrade = signature('Upgraded(address)');
+const acceptance = 'acceptOwnership()';
+const owners = ['core', 'sortition', 'disputeKit', 'ratesConverter', 'stakeRegistry', 'executor', 'optimisticAdapter', 'contentManager'];
+const oneHoney = '1000000000000000000';
+const calldata = (...args) => cast(['calldata', ...args]);
 
-function fixture(optimistic = false) {
-  const config = {
-    chainId: 100, deployer: address(101), dao: address(102), honey: address(103), rng: address(104),
-    agreement: { app: address(105) }, identity: { useOptimisticIdentityRegistry: optimistic },
+test('attests and checks actual deployments through the staged handover', { timeout: 240_000 }, async (t) => {
+  mkdirSync('cache/disputes-local', { recursive: true });
+  const directory = mkdtempSync('cache/disputes-local/history.');
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const node = anvil(process.env.DISPUTES_LOCAL_ANVIL, directory);
+  const operator = actor('Local DAO operator');
+  const keeper = actor('Local Keeper');
+  const member = actor('Local Honey holder');
+  await node.unlock(operator);
+  await node.unlock(keeper);
+  await node.unlock(member);
+  const config = fixtureConfig();
+  config.dao = node.create(operator, 'DeployDisputes.t.sol/DisputesDaoFixture');
+  config.guardian = config.dao;
+  config.rng = node.create(operator, 'DeployDisputes.t.sol/DisputesRngFixture', 'constructor(address)', config.dao);
+  config.agreement.app = node.create(operator, 'DeployDisputes.t.sol/DisputesAgreementFixture',
+    'constructor(address,address)', config.dao, config.agreement.previousArbitrator);
+  config.honey = node.create(operator, 'MockMiniMeHoney.sol/MockMiniMeHoney', 'constructor(string,string)', 'Synthetic Honey', 'HNY');
+  config.wrappedNative = config.honey;
+  node.send(operator, [config.honey, 'enableTransfers(bool)', 'true']);
+  node.send(operator, [config.honey, 'mint(address,uint256)', keeper, oneHoney]);
+  node.send(operator, [config.honey, 'mint(address,uint256)', member, oneHoney]);
+  const { addresses: d, scan, check, configFile, addressesFile, policyFile } = await deployStack(node, directory, config, {
+    keepers: [keeper], minimumKeepers: 1, minimumStake: oneHoney,
+  });
+  const ownerCall = (target, data, sender = operator) => node.send(sender, [config.dao, 'execute(address,bytes)', target, data]);
+  const snapshot = async (run) => {
+    const id = await node.call('evm_snapshot');
+    try { await run(); } finally { assert.equal(await node.call('evm_revert', id), true); }
   };
-  const names = [
-    'coreImplementation', 'sortitionImplementation', 'disputeKitImplementation', 'ratesConverter',
-    'sortition', 'disputeKit', 'core', 'stakeRegistry', 'optimisticAdapter', 'identityRegistry',
-    'delegationRegistry', 'eligibility', 'weighting', 'executor', 'contentManager',
-    'approveAndCallAdapter', 'agreementAdapter', 'readinessGuard',
-  ];
-  if (optimistic) names.splice(9, 0, 'optimisticIdentityRegistry');
-  const addresses = Object.fromEntries(names.map((name, i) => [name, address(i + 1)]));
-  if (!optimistic) addresses.optimisticIdentityRegistry = address(0);
-  const owned = ['core', 'sortition', 'disputeKit', 'ratesConverter', 'stakeRegistry', 'executor', 'optimisticAdapter', 'contentManager'];
-  const policy = { keepers: [address(106)], minimumKeepers: 1, minimumStake: '1000000000000000000' };
-  const transactionHashes = Array.from({ length: optimistic ? 45 : 40 }, (_, i) => word(1000 + i));
-  const txs = transactionHashes.map((hash, i) => ({
-    from: config.deployer, to: i < names.length ? null : addresses.core, nonce: word(i),
-    input: '0xabcd', value: '0x0', hash, blockHash: word(100), blockNumber: word(100),
-  }));
-  const receipts = txs.map((tx, i) => ({
-    contractAddress: tx.to ? null : addresses[names[i]], transactionHash: tx.hash, from: tx.from,
-    status: '0x1', blockNumber: '0x64', blockHash: tx.blockHash, logs: [],
-  }));
-  const expected = { transactions: receipts.map((receipt, i) => ({
-    contractAddress: receipt.contractAddress, transaction: { ...txs[i] },
-  })) };
-  const broadcast = { transactions: transactionHashes.map((hash) => ({ hash })) };
-  const logs = [];
-  function emit(emitter, topic, accounts, block, txIndex) {
-    const receipt = receipts[txIndex];
-    const log = {
-      address: emitter, topics: [topic, ...accounts.map((entry) => '0x' + entry.slice(2).padStart(64, '0'))],
-      blockHash: word(block), blockNumber: word(block), logIndex: word(logs.length),
-      transactionHash: receipt?.transactionHash ?? word(2000 + block),
-    };
-    logs.push(log);
-    receipt?.logs.push(log);
-  }
+  const approveFromCore = () => calldata('executeOwnerProposal(address,uint256,bytes)', config.honey, '0',
+    calldata('approve(address,uint256)', member, '1'));
 
-  for (const name of ['core', 'sortition', 'disputeKit']) {
-    emit(addresses[name], upgrade, [addresses[name + 'Implementation']], 100, names.indexOf(name));
-  }
-  for (const [i, name] of owned.entries()) {
-    emit(addresses[name], nomination, [config.deployer, config.dao], 100, 25 + i);
-  }
-
-  const rpc = async (calls) => calls.map(([method, params]) => {
-    switch (method) {
-      case 'eth_chainId': return '0x64';
-      case 'eth_getBlockByNumber': return { hash: word(BigInt(params[0])), number: params[0] };
-      case 'eth_getTransactionCount': return word(txs.length);
-      case 'eth_getCode': return params[0] === config.deployer ? '0x' : '0xabcd';
-      case 'eth_getTransactionByHash': return txs[transactionHashes.indexOf(params[0])];
-      case 'eth_getTransactionReceipt': return receipts[transactionHashes.indexOf(params[0])];
-      case 'eth_getLogs': {
-        const [query] = params;
-        return logs.filter((log) => BigInt(log.blockNumber) >= BigInt(query.fromBlock)
-          && BigInt(log.blockNumber) <= BigInt(query.toBlock) && [query.address].flat().includes(log.address)
-          && (query.topics ?? []).every((topic, index) => topic === null || [topic].flat().includes(log.topics[index])));
-      }
-      default: throw new Error('Unexpected read method ' + method);
-    }
+  await t.test('an honest deployment with no constructor upgrade events passes', async () => {
+    assert.match(check('pre-handover'), /Deployer transaction count \| PASS/);
+    const report = await scan();
+    assert.equal(report.passed, true);
+    assert.match(report.outputHash, /^0x[0-9a-f]{64}$/);
+    await assert.rejects(scan(Number(BigInt(await node.call('eth_blockNumber'))) + 1), /pinned finalized block/);
   });
 
-  function acceptAndEnable() {
-    for (const name of owned) emit(addresses[name], acceptance, [config.deployer, config.dao], 101);
-    if (!optimistic) {
-      emit(addresses.identityRegistry, signature('IdentityVerified(address)'), policy.keepers, 101);
-      emit(addresses.identityRegistry, signature('AccountLinked(address,address)'), [...policy.keepers, ...policy.keepers], 101);
-    }
-    emit(addresses.core, signature('Unpaused()'), [], 101);
-  }
-
-  return { input: { config, addresses, policy, expected, broadcast, rpc, throughBlock: 102 }, emit, acceptAndEnable, receipts, txs };
-}
-
-test('attests a staged deployment and binds the Keeper policy', async () => {
-  const { input } = fixture();
-  const result = await attest(input);
-  assert.deepEqual(result, {
-    passed: true, blockNumber: 102, blockHash: word(102),
-    context: contextHash(input.config, input.addresses, input.policy),
+  await t.test('the builder verifies the digest of the passing history report', async () => {
+    const report = await scan();
+    const legacyFile = resolve(directory, 'legacy.json');
+    const reportFile = resolve(directory, 'attestation.json');
+    writeJson(legacyFile, { acl: config.dao, convictionVoting: config.dao, decisionVoting: config.dao, kernel: config.dao });
+    const build = () => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+      ['--fork-block-number', String(report.blockNumber + 1)], {
+        DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
+        CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_ATTESTATION: reportFile, CUTOVER_PHASE: 'handover',
+      });
+    writeJson(reportFile, { ...report, outputHash: cast(['keccak', 'Different report']) });
+    assert.throws(build, /Missing or mismatched deployment attestation/);
+    writeJson(reportFile, report);
+    // This deployment uses the local DAO fixture. A correct checksum reaches the Gnosis-only check.
+    assert.throws(build, /Gnosis DAO and guardian/);
   });
-  assert.notEqual(result.context, contextHash(input.config, input.addresses, { ...input.policy, minimumStake: '900' }));
-});
 
-test('attests the approved enrollment, activation and subsequent stake', async () => {
-  const { input, acceptAndEnable, emit } = fixture();
-  const { addresses, config, policy } = input;
-  acceptAndEnable();
-  emit(config.honey, signature('Transfer(address,address,uint256)'), [policy.keepers[0], addresses.core], 102);
-  emit(addresses.sortition, signature('StakeSet(address,uint256,uint256,uint256)'), policy.keepers, 102);
-  assert.equal((await attest(input)).passed, true);
-});
+  await t.test('unrelated incoming Honey, delegation and callback deposits are permitted', async () => {
+    node.send(member, [config.honey, 'transfer(address,uint256)', d.core, '1']);
+    node.send(member, [d.delegationRegistry, 'setDelegate(address,bool)', actor('Local delegate'), 'true']);
+    node.send(member, [config.honey, 'approveAndCall(address,uint256,bytes)', d.approveAndCallAdapter, '2', '0x']);
+    assert.equal((await scan()).passed, true);
+  });
 
-test('requires deployment call data and CREATE receipts to match the approved build', async () => {
-  const changedCall = fixture();
-  changedCall.txs[22].input = '0xbcde';
-  await assert.rejects(attest(changedCall.input), /does not match.*nonce 22/);
-  const changedOrigin = fixture();
-  changedOrigin.receipts[0].contractAddress = address(201);
-  await assert.rejects(attest(changedOrigin.input), /differs from its verified CREATE receipt/);
-});
+  await t.test('additional deployer authority calls fail attestation and the checker', async () => snapshot(async () => {
+    node.send(config.deployer, [d.core, 'changeArbitrableWhitelist(address,bool)', d.agreementAdapter, 'false']);
+    await assert.rejects(scan(), /deployer code or nonce/);
+    assert.throws(() => check('pre-handover'));
+  }));
 
-test('rejects ownership, upgrade, allowance and stake events outside the staged sequence', async () => {
-  for (const [label, topic, parties, reason] of [
-    ['core', nomination, [address(101), address(200)], /Unexpected ownership nomination/],
-    ['core', upgrade, [address(201)], /Unexpected proxy implementation change/],
-    ['honey', signature('Approval(address,address,uint256)'), [address(7), address(200)], /Honey allowance/],
-    ['stakeRegistry', signature('Deposited(address,uint256)'), [address(106)], /before staking was enabled/],
-    ['identityRegistry', signature('IdentityVerified(address)'), [address(200)], /Unexpected identity enrollment/],
-  ]) {
-    const { input, emit } = fixture();
-    emit(input.addresses[label] ?? input.config[label], topic, parties, 102);
-    await assert.rejects(attest(input), reason);
-  }
-});
+  const targets = [...owners.map((name) => d[name]), config.rng, d.identityRegistry];
+  const calls = [...owners.map(() => calldata(acceptance)), calldata('changeConsumer(address)', d.sortition),
+    calldata('verifyIdentity(address,address[])', keeper, '[' + keeper + ']')];
+  await t.test('staking activation belongs to a later vote than ownership acceptance', async () => snapshot(async () => {
+    const combinedTargets = [...targets, d.core];
+    const combinedCalls = [...calls, calldata('unpause()')];
+    node.send(operator, [config.dao, 'executeBatch(address[],bytes[])',
+      '[' + combinedTargets.join(',') + ']', '[' + combinedCalls.join(',') + ']']);
+    await assert.rejects(scan(), /Unexpected staking activation/);
+    assert.throws(() => check('pre-cutover'));
+  }));
+  node.send(operator, [config.dao, 'executeBatch(address[],bytes[])', '[' + targets.join(',') + ']', '[' + calls.join(',') + ']']);
 
-test('allows an approved Keeper to complete optimistic enrollment after activation', async () => {
-  const { input, emit, acceptAndEnable } = fixture(true);
-  const { addresses, policy } = input;
-  const [keeper] = policy.keepers;
-  const identityBond = signature('honey-v2.stake-context.identity-bond');
-  acceptAndEnable();
-  emit(addresses.stakeRegistry, signature('ManagerApproved(address,bytes32,address,uint256)'),
-    [keeper, identityBond, addresses.optimisticIdentityRegistry], 102);
-  emit(addresses.stakeRegistry, signature('Allocated(address,bytes32,bytes32,uint256)'),
-    [keeper, identityBond, word(500)], 102);
-  emit(addresses.optimisticIdentityRegistry, signature('ApplicationSubmitted(uint256,address,address,bytes32,uint64)'),
-    [word(1), keeper, keeper], 102);
-  emit(addresses.optimisticIdentityRegistry, signature('ApplicationFinalized(uint256,address)'), [word(1), keeper], 103);
-  assert.equal((await attest({ ...input, throughBlock: 103 })).passed, true);
+  await t.test('the completed handover and enrollment pass with staking still paused', async () => {
+    assert.equal(node.read([d.core, 'paused()(bool)']), 'true');
+    assert.match(check('pre-cutover'), /Core staking paused before cutover \| PASS/);
+    assert.equal((await scan()).passed, true);
+  });
+
+  await t.test('stack allowances, later upgrades and unrelated enrollment fail the scan', async () => {
+    await snapshot(async () => {
+      ownerCall(d.core, approveFromCore());
+      await assert.rejects(scan(), /Honey allowance from a stack address/);
+    });
+    await snapshot(async () => {
+      ownerCall(d.sortition, calldata('upgradeToAndCall(address,bytes)', d.sortitionImplementation, '0x'));
+      await assert.rejects(scan(), /Unexpected proxy implementation change/);
+    });
+    await snapshot(async () => {
+      ownerCall(d.identityRegistry, calldata('verifyIdentity(address,address[])', member, '[' + member + ']'));
+      await assert.rejects(scan(), /Unexpected identity enrollment/);
+    });
+    await snapshot(async () => {
+      ownerCall(d.core, calldata('changeOwner(address)', config.agreement.app));
+      await assert.rejects(scan(), /Unexpected ownership nomination/);
+    });
+  });
+
+  await t.test('activating explicitly and matching actual stake transfers passes', async () => {
+    ownerCall(d.core, calldata('unpause()'));
+    node.send(keeper, [config.honey, 'approve(address,uint256)', d.core, oneHoney]);
+    node.send(keeper, [d.core, 'setStake(uint96,uint256)', '1', oneHoney]);
+    node.send(member, [config.honey, 'transfer(address,uint256)', d.core, '1']);
+    assert.equal((await scan()).passed, true);
+    const halfHoney = '500000000000000000';
+    node.send(keeper, [d.core, 'setStake(uint96,uint256)', '1', halfHoney]);
+    assert.equal((await scan()).passed, true);
+    assert.match(check('before-agreement-switch'), /Stake weighting frozen \| PASS/);
+    await snapshot(async () => {
+      const pay = calldata('executeOwnerProposal(address,uint256,bytes)', config.honey, '0',
+        calldata('transfer(address,uint256)', member, '1'));
+      ownerCall(d.core, pay);
+      await assert.rejects(scan(), /Unexpected Honey movement/);
+    });
+  });
 });

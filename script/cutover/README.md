@@ -8,7 +8,7 @@ available so actions opened under Celeste can finish there. Keep the Conviction
 Voting and Decision Voting rules, collateral requirements, app links and ACL grants
 in place.
 
-**Handover vote**
+**Handover and Keeper enrollment (vote 1)**
 
 1. Accept ownership of the Disputes core proxy.
 2. Accept ownership of the sortition proxy.
@@ -19,6 +19,8 @@ in place.
 7. Accept ownership of the optimistic arbitrator adapter.
 8. Accept ownership of the content challenge manager.
 9. Authorize the new sortition proxy as the consumer of the DAO-owned randomness provider.
+10. Enroll the approved Keeper addresses listed alongside the payload. Link each
+    address to its own identity. Staking stays paused during this vote.
 
 Decision Voting gains authority to upgrade the core, sortition and Classic kit,
 pause staking or arbitration, and make arbitrary owner calls from the core and
@@ -30,18 +32,11 @@ executor agreements, adapter requesters and content challenge settings. Existing
 The DAO-managed identity registry is deployed under Decision Voting ownership,
 which controls enrollment and revocation.
 
-**Combined handover and staking vote (two-vote sequence, vote A)**
-
-1. Execute all nine handover actions listed above.
-2. Enroll the approved Keeper addresses listed alongside the payload. Link each
-   address to its own identity.
-3. Enable staking in Disputes.
-
-**Enable-staking vote (three-vote sequence only)**
+**Enable staking (vote 2)**
 
 1. Enable staking in Disputes.
 
-**Agreement switch vote (two-vote sequence, vote B)**
+**Switch the Agreement (vote 3)**
 
 1. Require the approved minimum number of eligible Keepers and amount of
    eligible stake at execution.
@@ -83,17 +78,22 @@ eligible HNY stake in base units as a decimal string. The guard counts only
 currently eligible, still identity-bound stake in policies 1 and 2. For an
 identity with multiple wallets, it counts the first qualifying listed wallet
 and counts its identity once. Set thresholds for the expected workload across
-both policies. The combined vote enrolls this list and requires the DAO-managed
-identity registry.
+both policies. Vote 1 enrolls this list through the DAO-managed identity
+registry. Use that registry for the cutover.
 
-Run the history attestation and the deployment checker against real state
-immediately before submitting each vote and again before executing it. Pin
-these reads to the same recent canonical block. Keep the independently
-simulated Forge run from before deployment and the completed broadcast file.
-The simulated run must come from the reviewed source, approved config and
-pre-deployment block. Save the manifest from Forge's `dry-run` directory
-separately from the completed broadcast. The transaction inputs must match
-the completed broadcast exactly.
+Run the history attestation and deployment checker immediately before submitting
+each vote and again before executing it. Use an explicit finalized block for
+the attestation and record its number and hash. Run the checker on real state
+again after vote 1 and before building vote 2. The DAO now owns the stack and
+staking is still paused.
+
+The reviewer independently runs the deployment dry-run against the
+pre-deployment block with the reviewed source, exact build profile and
+approved config. Archive the resulting Forge `dry-run` manifest before
+deployment. The scanner requires this reviewer artifact and the separate
+completed broadcast. Their transaction inputs must match. Keep the reviewer's
+artifact under reviewer control and compare its digest with the copy used
+by the scanner.
 
 ```sh
 node script/cutover/attest-deployment.mjs "$DISPUTES_CONFIG" "$DISPUTES_ADDRESSES" \
@@ -105,34 +105,41 @@ CUTOVER_PHASE="$PHASE" forge script script/cutover/BuildDisputesCutover.s.sol:Bu
   --rpc-url "$RPC_URL" --fork-block-number "$((ATTESTED_BLOCK + 1))"
 ```
 
-Use `pre-handover` before the handover or combined vote, `pre-cutover` after
-the handover and before the separate enable-staking vote, and
+Use `pre-handover` before vote 1, `pre-cutover` after vote 1 and before vote 2,
+and
 `before-agreement-switch` after Keepers stake. The builder binds the passing
-attestation to the preceding block hash, addresses and readiness policy. Wait
-for the next block to exist before building. Compare the printed targets,
+attestation to the preceding block hash, addresses and readiness policy. It
+checks a Keccak-256 digest of the attestation fields. Keep the report with the
+reviewer's inputs. The digest checks file consistency and assumes the
+operator ran the scanner. The builder reads at the block after the attested
+block. Compare the printed targets,
 calldata and hash with the published vote before execution. Resolve any
 difference or failed check before proceeding.
 
 The attestation accepts only the reviewed deployer transactions and verifies
 each stack creation against its receipt. It scans stack events and Honey
 transfers and allowances touching the stack through the supplied block. It
-permits the staged handover, approved self-linked enrollments, activation and
-ordinary stake movements after activation. In the three-vote sequence with
-optimistic identity enabled, approved Keepers may complete unchallenged
-applications after activation. A challenged application requires a separate
-review before proceeding. Source publication, the trusted
-simulation, the RPC data, and governance custody of the config and passing
-record remain part of the provenance check. The randomness provider and legacy
+permits the staged handover and self-linked enrollments in vote 1, then
+activation and ordinary stake movements. It matches individual Core transfers
+to each Keeper's stake change. Incoming gifts, member delegation activity
+and ordinary ledger deposits are compatible with the scan. The callback
+adapter may approve exactly what a completed deposit consumes. Source
+publication, the trusted simulation, the RPC data, and governance custody of
+the config and passing record remain part of the provenance check. The randomness provider and legacy
 apps are pre-existing inputs. The builder verifies the Kernel, ACL, existing
 Decision Voting permission, disputable app links and the incumbent setting.
 Compare the legacy inputs with the public manifest.
 
-In the three-vote sequence, simulate the handover locally with staking paused.
-After the real handover, run the history attestation and checker again before
-submitting `enable-staking`. The DAO enrolls approved Keepers through a separate
-authorized action. For the two-vote sequence, build `combined-handover` as vote A.
-Rehearse the paused stage locally in either sequence and retire the deployer
-key once ownership transfers.
+Simulate the handover locally with staking paused. After the real handover,
+run the history attestation and checker before submitting `enable-staking`.
+Retire the deployer key once ownership transfers.
+
+For an optional independent RPC cross-check, repeat the same read-only block,
+receipt and log queries on a second public Gnosis RPC with the same finalized
+end block. Compare the block hash, transaction receipts and log results.
+Resolve any disagreement before continuing. The scanner uses PublicNode by
+default. Contract state checks complement the logs, including for calls that
+emit no event.
 
 Build `switch-agreement` once the approved Keepers meet the thresholds. Its
 first on-chain action checks readiness again, including if a third party
@@ -157,16 +164,14 @@ Treasury and observed protocol tokens for related contracts. ERC20 custody and
 collateral or fee records are separate measurements and can overlap.
 
 The rehearsal starts a loopback-only Anvil fork with zero generated accounts
-and uses the same PublicNode endpoint upstream. The rehearsal executes both
-vote sequences through the real Decision Voting app and its registered CallsScript
-on forked state. It stakes real Honey, checks the guard rejects execution after
-stake is withdrawn, and exercises a new Agreement dispute through ruling zero.
-The scanner has separate synthetic receipt tests. The rehearsal uses a local
-attestation fixture because Forge does not persist its test deployment receipts
-on loopback Anvil. Run the rehearsal separately from the synthetic deployment
-tests because they share the repository's configured Disputes test scratch
-file. Transfers from the Common Pool, the vote
-using its voting power and the lab-only Keeper registration happen on the fork.
+and uses the same PublicNode endpoint upstream. It runs the actual deploy
+script on the loopback chain, scans its receipts and loads the passing
+attestation into Forge. The test executes all three votes through the real
+Decision Voting app on the fork. It stakes real Honey, checks the guard
+rejects execution when stake is withdrawn, and exercises a new Agreement
+dispute through ruling zero. Standalone Anvil tests also scan and check
+real staged deployments after handover and staking.
+
 Use the public [wrapped xDAI documentation](https://docs.gnosischain.com/about/tokens/xdai/)
 for the wrapped native token address. The logged addresses, test actors and
 script hash are rehearsal artifacts. Use the separately staged production

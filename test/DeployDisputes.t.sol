@@ -3,15 +3,12 @@ pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {DisputesConfig, IDisputesAgreementSettings, IDisputesRandomnessGovernance} from "../script/DisputesConfig.sol";
-import {CheckDisputes} from "../script/CheckDisputes.s.sol";
 import {DeployDisputes} from "../script/DeployDisputes.s.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
 import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
 import {MockMiniMeHoney} from "../src/mocks/MockMiniMeHoney.sol";
 import {KlerosCore} from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
 import {IRNG} from "../vendor/kleros-v2/contracts/src/rng/IRNG.sol";
-
-import {IERC20} from "../src/token/IERC20.sol";
 
 contract DisputesDaoFixture {
     address private immutable operator = msg.sender;
@@ -23,6 +20,14 @@ contract DisputesDaoFixture {
             assembly ("memory-safe") {
                 revert(add(reason, 32), mload(reason))
             }
+        }
+    }
+
+    function executeBatch(address[] calldata targets, bytes[] calldata calls) external {
+        require(msg.sender == operator && targets.length == calls.length);
+        for (uint256 i; i < targets.length; ++i) {
+            (bool ok,) = targets[i].call(calls[i]);
+            require(ok);
         }
     }
 }
@@ -81,11 +86,10 @@ contract DisputesAgreementFixture is IDisputesAgreementSettings {
 }
 
 contract DeployDisputesTest is Test {
-    string private constant ADDRESSES = "cache/disputes-test-addresses.json";
     string private constant VARIANT = "cache/disputes-test-variant.json";
     string private constant CONFIG = "script/config/disputes.example.json";
 
-    function testDeployThenCheckDisputesAfterDaoHandover() public {
+    function testDeployDisputesAndStakeAfterDaoHandover() public {
         _installFixtures();
         DeployDisputes deployer = new DeployDisputes();
         DisputesConfig.Config memory c = deployer.readConfig(CONFIG);
@@ -98,22 +102,10 @@ contract DeployDisputesTest is Test {
         assertEq(core.pendingOwner(), c.dao);
         assertEq(core.owner(), c.deployer);
 
-        CheckDisputes checker = new CheckDisputes();
-        vm.expectPartialRevert(CheckDisputes.DisputesChecksFailed.selector);
-        checker.check(CONFIG, d, CheckDisputes.Mode.PreCutover);
-
         _accept(c, d);
         assertEq(IdentityRegistry(d.identityRegistry).owner(), c.dao);
         assertEq(d.optimisticIdentityRegistry, address(0));
-        _rejectUnexpectedState(checker, c, d);
-        vm.writeJson(deployer.serializeDeployment(d), ADDRESSES);
-        vm.setEnv("DISPUTES_ADDRESSES", ADDRESSES);
-        vm.setEnv("DISPUTES_CHECK_MODE", "pre-cutover");
-        checker.run();
-
         DisputesDaoFixture(c.dao).execute(d.core, abi.encodeCall(KlerosCore.unpause, ()));
-        vm.expectPartialRevert(CheckDisputes.DisputesChecksFailed.selector);
-        checker.check(CONFIG, d, CheckDisputes.Mode.PostCutover);
 
         address[] memory accounts = new address[](1);
         accounts[0] = address(this);
@@ -125,12 +117,9 @@ contract DeployDisputesTest is Test {
         core.setStake(1, c.human.minStake);
         assertTrue(SortitionModule(d.sortition).stakingStarted());
         _switchAgreement(c, d);
-        vm.setEnv("DISPUTES_CHECK_MODE", "post-cutover");
-        checker.run();
+        assertEq(IDisputesAgreementSettings(c.agreement.app).getCurrentSettingId(), 1);
         core.setStake(1, 0);
         assertEq(honey.balanceOf(address(this)), c.human.minStake);
-        checker.run();
-        vm.removeFile(ADDRESSES);
     }
 
     function testOptionalIdentityWiringAndFeeBounds() public {
@@ -147,70 +136,7 @@ contract DeployDisputesTest is Test {
         assertGt(d.optimisticIdentityRegistry.code.length, 0);
         assertEq(vm.getNonce(c.deployer), deployer.expectedDeployNonce(true));
         _accept(c, d);
-        CheckDisputes checker = new CheckDisputes();
-        checker.check(VARIANT, d, CheckDisputes.Mode.PreCutover);
-        vm.mockCall(d.optimisticIdentityRegistry, abi.encodeWithSignature("applicationCount()"), abi.encode(1));
-        vm.expectRevert(abi.encodeWithSelector(CheckDisputes.DisputesChecksFailed.selector, 1));
-        checker.check(VARIANT, d, CheckDisputes.Mode.PreCutover);
-        vm.clearMockedCalls();
         vm.removeFile(VARIANT);
-    }
-
-    function _rejectUnexpectedState(
-        CheckDisputes checker,
-        DisputesConfig.Config memory c,
-        DisputesConfig.Deployment memory d
-    ) private {
-        uint64 nonce = vm.getNonce(c.deployer);
-        vm.setNonce(c.deployer, nonce + 1);
-        _expectSingleFailure(checker, d);
-        vm.resetNonce(c.deployer);
-        vm.setNonce(c.deployer, nonce);
-
-        _rejectRead(checker, d, c.honey, abi.encodeCall(IERC20.allowance, (d.core, c.deployer)), abi.encode(1));
-        _rejectRead(checker, d, c.honey, abi.encodeCall(IERC20.allowance, (d.disputeKit, d.executor)), abi.encode(1));
-        _rejectRead(checker, d, d.executor, abi.encodeWithSignature("nextActionId()"), abi.encode(2));
-        _rejectRead(checker, d, d.executor, abi.encodeWithSignature("nextChallengeId()"), abi.encode(2));
-        _rejectRead(checker, d, d.stakeRegistry, abi.encodeWithSignature("pendingManagerCount()"), abi.encode(1));
-        _rejectRead(checker, d, d.stakeRegistry, abi.encodeWithSignature("depositsStarted()"), abi.encode(true));
-        _rejectRead(checker, d, d.stakeRegistry, abi.encodeWithSignature("totalDeposited()"), abi.encode(1));
-        _rejectRead(checker, d, d.sortition, abi.encodeWithSignature("phase()"), abi.encode(1));
-        _rejectRead(checker, d, d.sortition, abi.encodeWithSignature("delayedStakeWriteIndex()"), abi.encode(1));
-        _rejectRead(checker, d, d.contentManager, abi.encodeWithSignature("nextChallengeId()"), abi.encode(2));
-        _rejectRead(checker, d, d.optimisticAdapter, abi.encodeWithSignature("nextLocalDisputeId()"), abi.encode(1));
-
-        bytes32 courtsSlot = bytes32(uint256(5));
-        bytes32 disputesSlot = bytes32(uint256(7));
-        assertEq(uint256(vm.load(d.core, courtsSlot)), 3);
-        vm.store(d.core, courtsSlot, bytes32(uint256(4)));
-        _expectSingleFailure(checker, d);
-        vm.store(d.core, courtsSlot, bytes32(uint256(3)));
-        vm.store(d.core, disputesSlot, bytes32(uint256(1)));
-        _expectSingleFailure(checker, d);
-        vm.store(d.core, disputesSlot, bytes32(0));
-
-        DisputesDaoFixture(c.dao)
-            .execute(d.core, abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.agreementAdapter, false)));
-        _expectSingleFailure(checker, d);
-        DisputesDaoFixture(c.dao)
-            .execute(d.core, abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.agreementAdapter, true)));
-    }
-
-    function _rejectRead(
-        CheckDisputes checker,
-        DisputesConfig.Deployment memory d,
-        address target,
-        bytes memory data,
-        bytes memory value
-    ) private {
-        vm.mockCall(target, data, value);
-        _expectSingleFailure(checker, d);
-        vm.clearMockedCalls();
-    }
-
-    function _expectSingleFailure(CheckDisputes checker, DisputesConfig.Deployment memory d) private {
-        vm.expectRevert(abi.encodeWithSelector(CheckDisputes.DisputesChecksFailed.selector, 1));
-        checker.check(CONFIG, d, CheckDisputes.Mode.PreCutover);
     }
 
     function _accept(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d) private {

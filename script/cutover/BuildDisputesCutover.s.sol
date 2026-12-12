@@ -53,14 +53,14 @@ contract BuildDisputesCutover is DisputesConfig {
     enum Phase {
         Handover,
         EnableStaking,
-        SwitchAgreement,
-        CombinedHandover
+        SwitchAgreement
     }
 
     struct Attestation {
         bytes32 blockHash;
         uint256 blockNumber;
         bytes32 context;
+        bytes32 outputHash;
         bool passed;
     }
 
@@ -90,8 +90,6 @@ contract BuildDisputesCutover is DisputesConfig {
             (script, actions) = build(config, deployment, legacy, Phase.EnableStaking, policy, attestation);
         } else if (phase == keccak256("switch-agreement")) {
             (script, actions) = build(config, deployment, legacy, Phase.SwitchAgreement, policy, attestation);
-        } else if (phase == keccak256("combined-handover")) {
-            (script, actions) = build(config, deployment, legacy, Phase.CombinedHandover, policy, attestation);
         } else {
             revert CutoverCheckFailed("Choose a cutover phase");
         }
@@ -117,11 +115,10 @@ contract BuildDisputesCutover is DisputesConfig {
         _checkLegacy(config, legacy);
         _checkNew(config, d, phase);
         if (_nominating(phase)) {
-            bool combined = phase == Phase.CombinedHandover;
-            if (combined && config.identity.useOptimisticIdentityRegistry) {
-                revert CutoverCheckFailed("Combined enrollment requires the DAO-managed identity registry");
+            if (config.identity.useOptimisticIdentityRegistry) {
+                revert CutoverCheckFailed("Initial Keeper enrollment requires the DAO-managed identity registry");
             }
-            actions = new Action[](combined ? 10 + policy.keepers.length : 9);
+            actions = new Action[](9 + policy.keepers.length);
             actions[0] = _accept(d.core, config, "Accept ownership of Disputes core");
             actions[1] = _accept(d.sortition, config, "Accept ownership of sortition");
             actions[2] = _accept(d.disputeKit, config, "Accept ownership of Classic dispute kit");
@@ -135,20 +132,22 @@ contract BuildDisputesCutover is DisputesConfig {
                 abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)),
                 "Connect the randomness provider to sortition"
             );
-            if (combined) {
-                for (uint256 i; i < policy.keepers.length; ++i) {
-                    address keeper = policy.keepers[i];
-                    address[] memory accounts = new address[](1);
-                    accounts[0] = keeper;
-                    actions[9 + i] = Action(
-                        d.identityRegistry,
-                        abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)),
-                        string.concat("Enroll Keeper ", vm.toString(keeper))
-                    );
-                }
-                actions[actions.length - 1] = _enableStaking(d.core);
+            for (uint256 i; i < policy.keepers.length; ++i) {
+                address keeper = policy.keepers[i];
+                address[] memory accounts = new address[](1);
+                accounts[0] = keeper;
+                actions[9 + i] = Action(
+                    d.identityRegistry,
+                    abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)),
+                    string.concat("Enroll Keeper ", vm.toString(keeper))
+                );
             }
         } else if (phase == Phase.EnableStaking) {
+            for (uint256 i; i < policy.keepers.length; ++i) {
+                if (!IdentityRegistry(d.identityRegistry).isVerified(policy.keepers[i])) {
+                    revert CutoverCheckFailed("Initial Keeper enrollment is incomplete");
+                }
+            }
             actions = new Action[](1);
             actions[0] = _enableStaking(d.core);
         } else {
@@ -183,7 +182,7 @@ contract BuildDisputesCutover is DisputesConfig {
     }
 
     function _nominating(Phase phase) private pure returns (bool) {
-        return phase == Phase.Handover || phase == Phase.CombinedHandover;
+        return phase == Phase.Handover;
     }
 
     function _enableStaking(address core) private pure returns (Action memory) {
@@ -206,7 +205,12 @@ contract BuildDisputesCutover is DisputesConfig {
     ) private view {
         if (
             !attestation.passed || attestation.context != attestationContext(c, d, policy)
-                || attestation.blockHash == bytes32(0) || attestation.blockNumber + 1 != block.number
+                || attestation.outputHash
+                    != keccak256(
+                        abi.encode(
+                            attestation.blockHash, attestation.blockNumber, attestation.context, attestation.passed
+                        )
+                    ) || attestation.blockHash == bytes32(0) || attestation.blockNumber + 1 != block.number
                 || blockhash(attestation.blockNumber) != attestation.blockHash
                 || vm.getNonce(c.deployer) != expectedDeployNonce(c.identity.useOptimisticIdentityRegistry)
                 || d.readinessGuard.codehash != keccak256(type(DisputesReadiness).runtimeCode)

@@ -8,12 +8,11 @@ fi
 block="$1"
 export CUTOVER_WRAPPED_NATIVE="$2"
 output="$3"
-mkdir -p "$output" cache
-export CUTOVER_REHEARSAL_CONFIG="cache/disputes-test-addresses.json"
-if [[ -e "$CUTOVER_REHEARSAL_CONFIG" ]]; then
-  echo 'Reserved Disputes test configuration file is in use' >&2
-  exit 1
-fi
+mkdir -p "$output" cache/disputes-local
+rehearsal_state="$(mktemp -d cache/disputes-local/rehearsal.XXXXXX)"
+export CUTOVER_REHEARSAL_CONFIG="$rehearsal_state/config.json"
+export DISPUTES_ADDRESSES="$rehearsal_state/addresses.json"
+export CUTOVER_ATTESTATION="$rehearsal_state/attestation.json"
 
 documented_address() {
   awk -F'|' -v label="$1" '{
@@ -37,7 +36,7 @@ export CUTOVER_POOL="$(documented_address 'Common Pool (Aragon Agent/Vault)')"
 export CUTOVER_CELESTE="$(documented_address 'Celeste court')"
 export GNOSIS_CUTOVER_REHEARSAL=true
 
-anvil --host 127.0.0.1 --port 0 --accounts 0 --chain-id 100 \
+anvil --host 127.0.0.1 --port 0 --accounts 0 --chain-id 100 --slots-in-an-epoch 1 \
   --fork-url 'https://gnosis-rpc.publicnode.com' --fork-block-number "$block" \
   --compute-units-per-second 120 --fork-retry-backoff 1500 \
   > >(awk '!/Mnemonic:|Private Keys/ { print; fflush() }' >"$output/anvil.log") 2>&1 &
@@ -45,28 +44,29 @@ anvil_pid=$!
 cleanup() {
   kill "$anvil_pid" 2>/dev/null || true
   wait "$anvil_pid" 2>/dev/null || true
-  rm -f "$CUTOVER_REHEARSAL_CONFIG"
+  rm -rf "$rehearsal_state"
 }
 trap cleanup EXIT
 
 for ((attempt = 0; attempt < 150; attempt++)); do
   endpoint="$(awk '/^Listening on 127[.]0[.]0[.]1:[0-9]+$/ { print $3; exit }' "$output/anvil.log")"
   if [[ -n "$endpoint" ]]; then
-    for mode in three-phase combined; do
-      combined=false
-      phases=(handover enable-staking switch)
-      if [[ "$mode" == combined ]]; then
-        combined=true
-        phases=(handover switch)
+    rehearsal="$(node test/helpers/prepare-gnosis-disputes.mjs "http://$endpoint" "$rehearsal_state")"
+    read -r CUTOVER_KEEPER rehearsal_block <<< "$rehearsal"
+    export CUTOVER_KEEPER
+    cp "$CUTOVER_ATTESTATION" "$output/attestation.json"
+    forge test --match-path test/GnosisDisputesCutoverRehearsal.t.sol \
+      --fork-url "http://$endpoint" --fork-block-number "$rehearsal_block" --no-storage-caching -vvv \
+      2>&1 | tee "$output/forge-three-phase.log"
+    for phase in handover enable-staking switch; do
+      awk -v marker="  Fork-only $phase EVMScript bytes" '$0 == marker { getline; print $1; exit }' \
+        "$output/forge-three-phase.log" > "$output/cutover-fork-$phase.hex"
+      if [[ ! -s "$output/cutover-fork-$phase.hex" ]]; then
+        echo "Forge did not log the fork-only $phase payload" >&2
+        exit 1
       fi
-      GNOSIS_CUTOVER_COMBINED="$combined" forge test --match-path test/GnosisDisputesCutoverRehearsal.t.sol \
-        --fork-url "http://$endpoint" --no-storage-caching -vvv 2>&1 | tee "$output/forge-$mode.log"
-      for phase in "${phases[@]}"; do
-        awk -v marker="  Fork-only $phase EVMScript bytes" '$0 == marker { getline; print $1; exit }' \
-          "$output/forge-$mode.log" > "$output/cutover-fork-$mode-$phase.hex"
-        if [[ ! -s "$output/cutover-fork-$mode-$phase.hex" ]]; then
-          echo "Forge did not log the fork-only $mode $phase payload" >&2
-          exit 1
+    done
+    exit 1
         fi
       done
     done

@@ -100,7 +100,6 @@ interface IRehearsalStaking {
 }
 
 contract GnosisDisputesCutoverRehearsal is Test {
-    string private constant EXAMPLE = "script/config/disputes.example.json";
     string private configPath;
 
     IRehearsalAgreement private agreement;
@@ -124,11 +123,10 @@ contract GnosisDisputesCutoverRehearsal is Test {
         configPath = vm.envString("CUTOVER_REHEARSAL_CONFIG");
         _readLegacy();
         _rampParticipants();
-        DeployDisputes deployer = new DeployDisputes();
-        DisputesConfig.Config memory config = deployer.readConfig(configPath);
-        DisputesConfig.Deployment memory d = deployer.deploy(configPath);
-        console2.log("PASS deployed complete staged stack from local fork transactions");
-
+        DisputesConfig.Config memory config = new DeployDisputes().readConfig(configPath);
+        DisputesConfig.Deployment memory d =
+            abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (DisputesConfig.Deployment));
+        console2.log("PASS loaded stack deployed on loopback Anvil");
         BuildDisputesCutover builder = new BuildDisputesCutover();
         CheckDisputes checker = new CheckDisputes();
         checker.check(configPath, d, CheckDisputes.Mode.PreHandover);
@@ -138,10 +136,10 @@ contract GnosisDisputesCutoverRehearsal is Test {
         policy.minimumKeepers = 1;
         policy.minimumStake = config.human.minStake;
 
-        bool combined = vm.envOr("GNOSIS_CUTOVER_COMBINED", false);
-        BuildDisputesCutover.Phase phase =
-            combined ? BuildDisputesCutover.Phase.CombinedHandover : BuildDisputesCutover.Phase.Handover;
-        BuildDisputesCutover.Attestation memory record = _fixtureAttestation(builder, config, d, policy);
+        BuildDisputesCutover.Attestation memory record = abi.decode(
+            vm.parseJson(vm.readFile(vm.envString("CUTOVER_ATTESTATION"))), (BuildDisputesCutover.Attestation)
+        );
+        BuildDisputesCutover.Phase phase = BuildDisputesCutover.Phase.Handover;
         record.passed = false;
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -152,24 +150,17 @@ contract GnosisDisputesCutoverRehearsal is Test {
         record.passed = true;
         (bytes memory handover, BuildDisputesCutover.Action[] memory actions) =
             builder.build(config, d, legacy, phase, policy, record);
-        assertEq(actions.length, combined ? 11 : 9);
+        assertEq(actions.length, 10);
         uint256 priorAction = _executeCutoverVote(handover);
         console2.log("Fork-only handover EVMScript bytes");
         console2.logBytes(handover);
-        if (!combined) {
-            checker.check(configPath, d, CheckDisputes.Mode.PreCutover);
-            (bytes memory enableStaking,) =
-                builder.build(config, d, legacy, BuildDisputesCutover.Phase.EnableStaking, policy, record);
-            _executeCutoverVote(enableStaking);
-            console2.log("Fork-only enable-staking EVMScript bytes");
-            console2.logBytes(enableStaking);
-            address[] memory accounts = new address[](1);
-            accounts[0] = keeper;
-            vm.prank(legacy.decisionVoting);
-            IdentityRegistry(d.identityRegistry).verifyIdentity(keeper, accounts);
-        } else {
-            assertTrue(IdentityRegistry(d.identityRegistry).isVerified(keeper));
-        }
+        assertTrue(IdentityRegistry(d.identityRegistry).isVerified(keeper));
+        checker.check(configPath, d, CheckDisputes.Mode.PreCutover);
+        (bytes memory enableStaking,) =
+            builder.build(config, d, legacy, BuildDisputesCutover.Phase.EnableStaking, policy, record);
+        _executeCutoverVote(enableStaking);
+        console2.log("Fork-only enable-staking EVMScript bytes");
+        console2.logBytes(enableStaking);
         _stakeKeeper(d, config.human.minStake);
         checker.check(configPath, d, CheckDisputes.Mode.BeforeAgreementSwitch);
         console2.log("PASS real Honey transfer and verified Keeper stake before the Agreement switch");
@@ -201,21 +192,6 @@ contract GnosisDisputesCutoverRehearsal is Test {
         console2.log("PASS real Decision Voting switched Agreement and the post-cutover checker passed");
         _challengeAndResolve(d, config);
         console2.log("PASS real Agreement challenge, native Dispute and ruling zero");
-        vm.removeFile(configPath);
-    }
-
-    // Forge's in-memory fork does not persist deploy receipts on the loopback node.
-    // The read-only scanner is exercised separately against synthetic receipt fixtures.
-    function _fixtureAttestation(
-        BuildDisputesCutover builder,
-        DisputesConfig.Config memory c,
-        DisputesConfig.Deployment memory d,
-        DisputesReadiness.Policy memory policy
-    ) private returns (BuildDisputesCutover.Attestation memory) {
-        bytes32 anchor = keccak256("fork receipt fixture");
-        vm.setBlockhash(block.number - 1, anchor);
-        return
-            BuildDisputesCutover.Attestation(anchor, block.number - 1, builder.attestationContext(c, d, policy), true);
     }
 
     function _readLegacy() private {
@@ -231,40 +207,14 @@ contract GnosisDisputesCutoverRehearsal is Test {
         honey = IERC20(vm.envAddress("CUTOVER_HONEY"));
         pool = vm.envAddress("CUTOVER_POOL");
         previousSetting = agreement.getCurrentSettingId();
-        (address previousArbitrator,, string memory title, bytes memory covenant) =
-            agreement.getSetting(previousSetting);
+        (address previousArbitrator,,,) = agreement.getSetting(previousSetting);
         assertEq(previousArbitrator, vm.envAddress("CUTOVER_CELESTE"));
-
-        BlockHashRNG rng = new BlockHashRNG(legacy.decisionVoting, address(0), 30);
-        assertFalse(vm.exists(configPath), "Reserved rehearsal file is in use");
-        vm.writeFile(configPath, vm.readFile(EXAMPLE));
-        vm.writeJson(vm.toString(block.chainid), configPath, ".chainId");
-        vm.writeJson(vm.toString(previousSetting), configPath, ".agreement.previousSettingId");
-        _writeText(".agreement.content", vm.toString(covenant));
-        _writeText(".agreement.title", title);
-        _writeAddress(".agreement.app", address(agreement));
-        _writeAddress(".agreement.previousArbitrator", previousArbitrator);
-        _writeAddress(".dao", legacy.decisionVoting);
-        _writeAddress(".guardian", legacy.decisionVoting);
-        _writeAddress(".deployer", address(uint160(uint256(keccak256("fork-only deployer")))));
-        _writeAddress(".honey", address(honey));
-        _writeAddress(".rng", address(rng));
-        _writeAddress(".wrappedNative", vm.envAddress("CUTOVER_WRAPPED_NATIVE"));
-        _writeAddress(".content.treasury", pool);
-    }
-
-    function _writeAddress(string memory key, address value) private {
-        _writeText(key, vm.toString(value));
-    }
-
-    function _writeText(string memory key, string memory value) private {
-        vm.writeJson(string.concat('"', value, '"'), configPath, key);
     }
 
     function _rampParticipants() private {
         submitter = address(uint160(uint256(keccak256("fork-only submitter"))));
         challenger = address(uint160(uint256(keccak256("fork-only challenger"))));
-        keeper = address(uint160(uint256(keccak256("fork-only Keeper"))));
+        keeper = vm.envAddress("CUTOVER_KEEPER");
 
         (, uint256 requirement) = agreement.getDisputableInfo(address(decision));
         (address collateralToken,, uint256 submitterAmount, uint256 challengerAmount) =
@@ -286,7 +236,6 @@ contract GnosisDisputesCutoverRehearsal is Test {
         vm.stopPrank();
         vm.prank(challenger);
         assertTrue(honey.approve(address(agreement), challengerAmount + 10 ether));
-        vm.roll(block.number + 2);
     }
 
     function _executeCutoverVote(bytes memory script) private returns (uint256 actionId) {

@@ -417,8 +417,9 @@ contract CheckDisputes is DisputesConfig {
         );
         StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
         failures += _row(
-            "No StakeRegistry deposits or scheduled managers",
-            !ledger.depositsStarted() && ledger.totalDeposited() == 0 && ledger.pendingManagerCount() == 0
+            "Backed StakeRegistry deposits and no scheduled managers",
+            ledger.stakeToken().balanceOf(d.stakeRegistry) >= ledger.totalDeposited()
+                && ledger.pendingManagerCount() == 0
         );
         failures += _row(
             "Three configured core policies and no disputes",
