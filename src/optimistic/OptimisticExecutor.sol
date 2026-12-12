@@ -107,6 +107,7 @@ contract OptimisticExecutor {
     mapping(uint256 actionId => Action action) private actions;
     mapping(uint256 challengeId => Challenge challenge) public challenges;
     mapping(bytes32 disputeKey => uint256 actionId) public actionByDispute;
+    mapping(uint256 challengeId => uint256 fee) private feeAtChallenge;
 
     event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
@@ -293,10 +294,10 @@ contract OptimisticExecutor {
         if (block.timestamp >= action.executableAfter) revert ChallengeWindowClosed();
         if (settlementOffer > action.submitterBond) revert SettlementTooHigh();
 
-        if (action.arbitrator.arbitrationCost() > _bondFeeLimit(action)) revert ArbitrationFeeExceedsBonds();
         uint256 challengerBond = action.challengerBond;
 
         challengeId = nextChallengeId++;
+        feeAtChallenge[challengeId] = action.arbitrator.arbitrationCost();
         challenges[challengeId] = Challenge({
             actionId: actionId,
             challenger: msg.sender,
@@ -370,7 +371,7 @@ contract OptimisticExecutor {
         Challenge storage challenge = _getChallenge(action.challengeId);
         if (block.timestamp < challenge.responseDeadline) revert ResponseWindowOpen();
 
-        if (action.arbitrator.arbitrationCost() > _bondFeeLimit(action)) {
+        if (feeAtChallenge[action.challengeId] > _bondFeeLimit(action)) {
             _closeWithoutDecision(actionId, action, challenge);
             return;
         }
@@ -456,6 +457,7 @@ contract OptimisticExecutor {
             revert NotExecutable();
         }
         if (block.timestamp > action.expiresAt) revert Expired();
+        if (action.arbitrator.arbitrationCost() > _bondFeeLimit(action)) revert ArbitrationFeeExceedsBonds();
         if (msg.value != _totalValue(action)) revert IncorrectValue();
 
         action.status = ActionStatus.Executed;

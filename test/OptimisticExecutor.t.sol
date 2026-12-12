@@ -369,27 +369,46 @@ contract OptimisticExecutorTest is Test {
         assertEq(address(executor).balance, 0.2 ether);
     }
 
-    function testFeeCapUsesSnapshottedBondsAndReturnsBondsIfFeesRise() public {
+    function testExecutionWaitsUntilTheFeeFitsSnapshottedBonds() public {
+        uint256 id = _scheduleSetValue(submitter, 41);
+        arbitrator.setFee(CHALLENGER_BOND + 1);
+        vm.warp(block.timestamp + CHALLENGE_DURATION);
+        vm.expectRevert(OptimisticExecutor.ArbitrationFeeExceedsBonds.selector);
+        executor.execute(id);
+        assertEq(target.value(), 0);
+        _assertStatus(id, OptimisticExecutor.ActionStatus.Scheduled);
+        arbitrator.setFee(CHALLENGER_BOND);
+        executor.execute(id);
+        assertEq(target.value(), 41);
+    }
+
+    function testDefaultUsesTheFeeAtChallengeTime() public {
         uint256 id = _scheduleSetValue(submitter, 41);
         arbitrator.setFee(CHALLENGER_BOND + 1);
         vm.prank(challenger);
-        vm.expectRevert(OptimisticExecutor.ArbitrationFeeExceedsBonds.selector);
         executor.challengeAction(id, 0, "challenge");
-
-        arbitrator.setFee(CHALLENGER_BOND);
-        vm.prank(challenger);
-        executor.challengeAction(id, 0, "challenge");
-        arbitrator.setFee(CHALLENGER_BOND + 1);
         vm.prank(submitter);
         vm.expectRevert(ExecutorTestArbitrator.FeeAboveLimit.selector);
         executor.disputeAction(id, "response", type(uint256).max);
-
+        arbitrator.setFee(CHALLENGER_BOND);
         vm.warp(block.timestamp + RESPONSE_DURATION);
+
         executor.claimDefault(id);
         assertEq(token.balanceOf(submitter), 1_000 ether);
         assertEq(token.balanceOf(challenger), 1_000 ether);
         assertEq(target.value(), 0);
         _assertStatus(id, OptimisticExecutor.ActionStatus.Cancelled);
+    }
+
+    function testAnAffordableChallengeRetainsItsDefaultWhenTheQuoteRises() public {
+        uint256 id = _scheduleSetValue(submitter, 41);
+        arbitrator.setFee(CHALLENGER_BOND);
+        vm.prank(challenger);
+        executor.challengeAction(id, 0, "challenge");
+        arbitrator.setFee(CHALLENGER_BOND + 1);
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        executor.claimDefault(id);
+        _assertStatus(id, OptimisticExecutor.ActionStatus.Rejected);
     }
 
     function testEthValueForwardingAndIncorrectValueReverts() public {

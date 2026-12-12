@@ -39,8 +39,8 @@ outside the repository. The example addresses and amounts are for local fixtures
 | `agreement` | Existing Agreement app, new setting title and hex-encoded content, and optional previous setting ID and arbitrator. Use zero for `previousArbitrator` if there is no prior setting to compare. |
 
 Run the script first as a simulation, then add `--broadcast` only on the approved
-deployment. Give Foundry read-only permission for the private JSON path via
-`FOUNDRY_FS_PERMISSIONS` (an array of objects with `access` and `path`). Use the
+deployment. Give Foundry read-only permission for the private JSON path in the profile's
+`fs_permissions` list. Use the
 signer's keystore account or hardware signer.
 
 ```sh
@@ -78,20 +78,19 @@ submission and execution.
    to its incumbent arbitrator. Call `acceptOwnership()` on the core, sortition,
    Classic kit, rates converter, StakeRegistry, optimistic executor, optimistic
    adapter and content manager. Set the randomness provider's consumer to the
-   sortition proxy. Leave staking paused and run the pre-cutover checker on
-   the simulation.
+   sortition proxy and enroll the approved initial Keepers. Leave staking
+   paused and run the pre-cutover checker on the simulation.
 3. Execute the approved handover and retire the deployer key from operational
-   use once the DAO has accepted every nomination. Verify that the core and
-   Classic kit have no outstanding Honey allowances to the deployer or stack.
-4. The DAO enrolls the required Keepers and calls `unpause()` on the core. Verify
-   that enough eligible Keepers have staked and can draw, vote and participate
-   in appeals before redirecting Agreement traffic.
+   use once the DAO has accepted every nomination. Run the attestation and
+   checker on real state with staking still paused before submitting the
+   enable-staking vote.
+4. The DAO calls `unpause()` on the core in a separate vote. Verify that enough
+   eligible Keepers have staked and can draw, vote and participate in appeals
+   before redirecting Agreement traffic.
 5. Put the readiness guard immediately before
    `changeSetting(adapter, false, title, content)` in the Agreement switch vote.
-   The combined handover option enrolls the DAO-approved Keepers and enables
-   staking in the same vote. Members re-sign the Agreement after the setting
-   changes. Existing actions keep their
-   previous setting. Keep their prior arbitrator available for open cases,
+   Members re-sign the Agreement after the setting changes. Existing actions
+   keep their previous setting. Keep their prior arbitrator available for open cases,
    collateral returns and withdrawals. Run the post-cutover checker.
 
 ### Pay for disputes
@@ -104,11 +103,15 @@ grants the adapter a Honey allowance and signs a maximum fee in the defense
 call. A failed call rolls back all case and fee changes. The payer can retry
 before the response deadline. The executor uses the smaller of the two
 snapshotted bonds as its fee cap. The identity registry uses the smallest
-application, challenge and response bond. A quote above the cap blocks new
-challenges. If the fee rises after a challenge and remains above the cap when
-the response deadline is claimed, the case closes without forfeiting either
-side's bond or executing the action. Below the cap, the regular defaults apply.
-The defense call also honors the payer's own maximum.
+application, challenge and response bond. When the quote exceeds this cap,
+scheduled actions wait to execute within their usual expiry, and identity
+applications wait to finalize. Members can still open challenges
+during the ordinary challenge window. The fee at challenge time determines
+the default outcome. An over-cap opening quote returns both bonds on default.
+An affordable opening quote keeps the ordinary default terms even if the
+quote later changes. A defense pays the live fee up to the lower of the
+bond cap and the payer's own maximum. Keep fees within the cap throughout
+open response windows.
 
 The Disputes core consumes the fee for Keeper compensation. A winning payer can
 recover the cost from the opponent's forfeited bond up to the amount of that
@@ -134,11 +137,11 @@ DISPUTES_CHECK_MODE=post-cutover forge script script/CheckDisputes.s.sol:CheckDi
 Save the checker tables with the deployment record. The pre-handover check
 expects the deployer to own the staged contracts with the DAO nominated and
 the randomness consumer unset. The pre-cutover check
-expects paused staking, untouched case and deposit counters, an empty delayed
-stake queue, no stake and the incumbent Agreement setting. The before-Agreement-switch check
-expects DAO ownership, active staking with frozen weighting and the incumbent
-setting. The post-cutover check expects enabled staking, a frozen weighting strategy and the new
-Agreement setting. It allows stake and application activity. All modes
+expects paused staking, untouched case counters, fully backed ledger deposits,
+an empty delayed stake queue, no stake and the incumbent Agreement setting.
+The before-Agreement-switch check expects DAO ownership, active staking with
+frozen weighting and the incumbent setting. The post-cutover check expects
+enabled staking, a frozen weighting strategy and the new Agreement setting. It allows stake and application activity. All modes
 verify the deployment nonce, Core and Classic kit allowances to stack
 addresses, proxy implementation slots and initializer versions, ownership
 and guardian, randomness, fees and exact allowlists. The round-zero

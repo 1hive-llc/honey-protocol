@@ -177,21 +177,58 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(stakeRegistry.lockedBalanceOf(member), 0);
     }
 
-    function testFeeRiseClosesChallengeWithoutSlashingExistingMembership() public {
+    function testApplicationFinalizationWaitsForAnAffordableFee() public {
+        uint256 id = _apply(applicant, "proof");
+        arbitrator.setFee(BOND + 1);
+        vm.warp(block.timestamp + CHALLENGE_DURATION);
+        vm.expectRevert(OptimisticIdentityRegistry.ArbitrationFeeExceedsBonds.selector);
+        registry.finalizeApplication(id);
+        assertFalse(registry.isVerified(applicant));
+        arbitrator.setFee(BOND);
+        registry.finalizeApplication(id);
+        assertTrue(registry.isVerified(applicant));
+    }
+
+    function testAnApprovedApplicationWaitsForAnAffordableFee() public {
+        uint256 id = _apply(applicant, "proof");
+        vm.prank(challenger);
+        registry.challengeApplication(id, keccak256("challenge"));
+        vm.prank(applicant);
+        uint256 disputeId = registry.defendApplication(id, keccak256("response"), 0);
+        arbitrator.rule(disputeId, 1);
+        arbitrator.setFee(BOND + 1);
+        vm.expectRevert(OptimisticIdentityRegistry.ArbitrationFeeExceedsBonds.selector);
+        registry.resolveApplication(id);
+        assertFalse(registry.isVerified(applicant));
+
+        arbitrator.setFee(BOND);
+        registry.resolveApplication(id);
+        assertTrue(registry.isVerified(applicant));
+    }
+
+    function testApplicationDefaultUsesTheOpeningQuote() public {
+        uint256 id = _apply(applicant, "proof");
+        arbitrator.setFee(BOND + 1);
+        vm.prank(challenger);
+        registry.challengeApplication(id, keccak256("challenge"));
+        arbitrator.setFee(BOND);
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        registry.claimApplicationDefault(id);
+        assertFalse(registry.isVerified(applicant));
+        assertEq(stakeRegistry.lockedBalanceOf(applicant), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
+    }
+
+    function testMemberDefaultUsesTheOpeningQuote() public {
         _verifyUnchallenged(member);
         arbitrator.setFee(BOND + 1);
         vm.prank(challenger);
-        vm.expectRevert(OptimisticIdentityRegistry.ArbitrationFeeExceedsBonds.selector);
-        registry.challengeMember(member, keccak256("challenge"));
-
-        arbitrator.setFee(BOND);
-        vm.prank(challenger);
         uint256 id = registry.challengeMember(member, keccak256("challenge"));
-        arbitrator.setFee(BOND + 1);
         vm.prank(member);
         vm.expectRevert(RegistryArbitratorMock.FeeAboveLimit.selector);
         registry.defendMember(id, keccak256("response"), type(uint256).max);
 
+        arbitrator.setFee(BOND);
         vm.warp(block.timestamp + RESPONSE_DURATION);
         registry.claimMemberChallengeDefault(id);
         assertTrue(registry.isVerified(member));
