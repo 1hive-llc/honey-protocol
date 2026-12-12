@@ -6,9 +6,9 @@ import {MockERC20} from "../src/mocks/MockERC20.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {StakeContext} from "../src/staking/StakeContext.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
-import {HoneyCourtMVP} from "../src/court/HoneyCourtMVP.sol";
+import {HoneyCourtMVP} from "../src/mocks/HoneyCourtMVP.sol";
 import {HoneyCourtIds} from "../src/court/HoneyCourtIds.sol";
-import {StakeWeightStrategy} from "../src/court/StakeWeightStrategy.sol";
+import {StakeWeightStrategy} from "../src/mocks/StakeWeightStrategy.sol";
 
 contract HoneyCourtMVPTest is Test {
     MockERC20 token;

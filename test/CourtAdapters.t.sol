@@ -6,7 +6,7 @@ import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
 import {IdentityDelegationRegistry, IDelegationStakeLookup} from "../src/identity/IdentityDelegationRegistry.sol";
 import {IdentityRegistryEligibility} from "../src/court/IdentityRegistryEligibility.sol";
 import {HoneyCourtIds} from "../src/court/HoneyCourtIds.sol";
-import {StakeWeightStrategy} from "../src/court/StakeWeightStrategy.sol";
+import {StakeWeightStrategy} from "../src/mocks/StakeWeightStrategy.sol";
 
 contract CourtAdaptersTest is Test {
     address owner = address(this);

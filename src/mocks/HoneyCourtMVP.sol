@@ -5,13 +5,10 @@ import {IIdentityRegistry} from "../identity/IIdentityRegistry.sol";
 import {IOptimisticArbitrator} from "../optimistic/IOptimisticArbitrator.sol";
 import {IStakeRegistry} from "../staking/IStakeRegistry.sol";
 import {StakeContext} from "../staking/StakeContext.sol";
-import {HoneyCourtIds} from "./HoneyCourtIds.sol";
+import {HoneyCourtIds} from "../court/HoneyCourtIds.sol";
 import {IStakeWeightStrategy} from "./IStakeWeightStrategy.sol";
 
-/// @notice Local Honey v2 court integration scaffold.
-/// @dev This is not the production Kleros fork. It models the Honey-specific
-///      two-subcourt, stake-registry, eligibility, weighting, and escalation
-///      semantics so they can be tested before porting into `vendor/kleros-v2`.
+/// @notice Test-only scaffold for the legacy local dispute and escalation fixtures.
 contract HoneyCourtMVP is IOptimisticArbitrator {
     enum DisputeStatus {
         None,

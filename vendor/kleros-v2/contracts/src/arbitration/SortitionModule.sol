@@ -227,6 +227,12 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     /// @param _stakeWeightStrategy The new effective stake strategy.
     function changeStakeWeightStrategy(IStakeWeightStrategy _stakeWeightStrategy) external onlyByOwner {
         require(!stakingStarted && totalStaked == 0 && phase == Phase.staking && disputesWithoutJurors == 0, WeightPolicyFrozen());
+        if (address(_stakeWeightStrategy) != address(0)) {
+            require(address(_stakeWeightStrategy).code.length > 0, InvalidWeightStrategy());
+            require(_stakeWeightStrategy.identityOf(address(0)) == address(0), InvalidWeightStrategy());
+            _stakeWeightStrategy.usesIdentityWeight(GENERAL_COURT);
+            require(_stakeWeightStrategy.effectiveStake(GENERAL_COURT, address(0), 0) == 0, InvalidWeightStrategy());
+        }
         stakeWeightStrategy = _stakeWeightStrategy;
         emit StakeWeightStrategyChanged(_stakeWeightStrategy);
     }
@@ -771,6 +777,7 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     // ************************************* //
 
     error WeightPolicyFrozen();
+    error InvalidWeightStrategy();
     error InvalidStakeIdentity();
     error OwnerOnly();
     error KlerosCoreOnly();

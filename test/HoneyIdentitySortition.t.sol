@@ -7,6 +7,8 @@ import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
 import {IdentityDelegationRegistry, IDelegationStakeLookup} from "../src/identity/IdentityDelegationRegistry.sol";
 import {IdentityRegistryEligibility} from "../src/court/IdentityRegistryEligibility.sol";
+import {StakeWeightStrategy as PerWalletFixture} from "../src/mocks/StakeWeightStrategy.sol";
+import {IStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/IStakeWeightStrategy.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
 
 /// @notice Exercises real Core token transfers, sortition and dispute-kit wallet voting.
@@ -38,6 +40,14 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         _fund(staker1);
         _fund(staker2);
         _fund(other);
+    }
+
+    function testWeightPolicyRequiresTheSortitionInterface() public {
+        PerWalletFixture unsupported = new PerWalletFixture();
+        vm.prank(owner);
+        vm.expectRevert();
+        sortitionModule.changeStakeWeightStrategy(IStakeWeightStrategy(address(unsupported)));
+        assertEq(address(sortitionModule.stakeWeightStrategy()), address(strategy));
     }
 
     function testSplitWalletsHaveExactlyOneIdentityWeightAndRawWithdrawals() public {

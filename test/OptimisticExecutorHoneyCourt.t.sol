@@ -7,8 +7,8 @@ import {MockTarget} from "../src/mocks/MockTarget.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {StakeContext} from "../src/staking/StakeContext.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
-import {StakeWeightStrategy} from "../src/court/StakeWeightStrategy.sol";
-import {HoneyCourtMVP} from "../src/court/HoneyCourtMVP.sol";
+import {StakeWeightStrategy} from "../src/mocks/StakeWeightStrategy.sol";
+import {HoneyCourtMVP} from "../src/mocks/HoneyCourtMVP.sol";
 import {OptimisticExecutor} from "../src/optimistic/OptimisticExecutor.sol";
 
 contract OptimisticExecutorHoneyCourtTest is Test {
