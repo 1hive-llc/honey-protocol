@@ -5,7 +5,7 @@ import {KlerosCore_TestBase} from "../vendor/kleros-v2/contracts/test/foundry/Kl
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
-import {IdentityDelegationRegistry} from "../src/identity/IdentityDelegationRegistry.sol";
+import {IdentityDelegationRegistry, IDelegationStakeLookup} from "../src/identity/IdentityDelegationRegistry.sol";
 import {IdentityRegistryEligibility} from "../src/court/IdentityRegistryEligibility.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
 
@@ -21,13 +21,15 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         super.setUp();
         child = _createStandardCourt(1, minStake, alpha, feeForJuror, jurorsForCourtJump);
         identities = new IdentityRegistry(address(this));
-        delegates = new IdentityDelegationRegistry();
+        delegates = new IdentityDelegationRegistry(identities, IDelegationStakeLookup(address(sortitionModule)));
         IdentityRegistryEligibility eligibility = new IdentityRegistryEligibility(identities, delegates, 1, child);
         strategy = new HoneyStakeWeightStrategy(1, child, address(eligibility));
         _verify(staker1);
         _verify(other);
         vm.prank(staker1);
         delegates.setDelegate(staker2, true);
+        vm.prank(staker2);
+        delegates.acceptDelegation(staker1);
         honey = new MockERC20("Honey", "HNY");
         vm.startPrank(owner);
         core.changePinakion(IERC20(address(honey)));
@@ -157,12 +159,15 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         assertEq(balance, 7_000);
     }
 
-    function testDelegationChangeCannotMoveAnActivePosition() public {
+    function testDelegationAcceptanceWaitsForActiveStakeToExit() public {
         _stake(staker2, child, 5_000);
         vm.prank(staker2);
         delegates.renounceDelegation();
         vm.prank(other);
         delegates.setDelegate(staker2, true);
+        vm.prank(staker2);
+        vm.expectRevert(IdentityDelegationRegistry.InvalidDelegate.selector);
+        delegates.acceptDelegation(other);
         vm.expectRevert();
         _stake(staker2, child, 6_000);
         vm.expectRevert();
@@ -170,6 +175,8 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         _weight(child, staker1, 5_000, 70);
         _weight(child, other, 0, 0);
         _stake(staker2, child, 0);
+        vm.prank(staker2);
+        delegates.acceptDelegation(other);
         _stake(staker2, child, 5_000);
         _weight(child, staker1, 0, 0);
         _weight(child, other, 5_000, 70);
@@ -186,12 +193,15 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         _stake(staker2, child, 0);
         _weight(child, staker1, 0, 0);
         assertEq(honey.balanceOf(address(core)), 2_000);
-        vm.expectRevert();
-        _stake(staker2, child, 5_000);
+        vm.prank(staker2);
+        vm.expectRevert(IdentityDelegationRegistry.InvalidDelegate.selector);
+        delegates.acceptDelegation(other);
         vm.prank(address(core));
         sortitionModule.unlockStake(staker2, 2_000);
         sortitionModule.withdrawLeftoverPNK(staker2);
         assertEq(honey.balanceOf(address(core)), 0);
+        vm.prank(staker2);
+        delegates.acceptDelegation(other);
         _stake(staker2, child, 5_000);
         _weight(child, other, 5_000, 70);
     }
