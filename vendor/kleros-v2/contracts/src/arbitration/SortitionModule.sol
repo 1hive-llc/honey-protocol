@@ -616,6 +616,18 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
         core.setStakeBySortitionModule(_account, _courtID, 0);
     }
 
+    /// @notice Removes ineligible stake from the draw trees and returns the unlocked amount to the wallet.
+    function evictIneligibleStake(address account, uint96 courtID) external {
+        require(phase == Phase.staking, NotStakingPhase());
+        require(_stakeOf(account, courtID) != 0, NoStakeToEvict());
+        (, , , , ICourtEligibility eligibility) = core.courts(courtID);
+        bool identityChanged = _usesIdentityWeightOnPath(courtID)
+            && stakeWeightStrategy.identityOf(account) != stakeIdentityOfWallet[account];
+        bool eligible = eligibility == NULL_ELIGIBILITY_REQUIREMENT || eligibility.isEligible(account, courtID);
+        require(identityChanged || !eligible, StakeStillEligible());
+        require(core.setStakeBySortitionModule(account, courtID, 0), StakeEvictionFailed());
+    }
+
     /// @notice Gives back the locked PNKs in case the juror fully unstaked earlier.
     ///
     /// @dev that since locked and staked PNK are async it is possible for the juror to have positive staked PNK balance
@@ -776,6 +788,9 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     // *              Errors               * //
     // ************************************* //
 
+    error NoStakeToEvict();
+    error StakeStillEligible();
+    error StakeEvictionFailed();
     error WeightPolicyFrozen();
     error InvalidWeightStrategy();
     error InvalidStakeIdentity();

@@ -231,6 +231,28 @@ contract HoneyIdentitySortitionTest is KlerosCore_TestBase {
         assertEq(honey.balanceOf(address(core)), 0);
     }
 
+    function testEvictionReturnsUnlockedStakeAndPreservesExistingLocks() public {
+        _stake(staker2, child, 5_000);
+        vm.prank(address(core));
+        sortitionModule.lockStake(staker2, 2_000);
+        vm.expectRevert();
+        sortitionModule.evictIneligibleStake(staker2, child);
+
+        vm.prank(staker2);
+        delegates.renounceDelegation();
+        uint256 balanceBefore = honey.balanceOf(staker2);
+        vm.prank(other);
+        sortitionModule.evictIneligibleStake(staker2, child);
+
+        assertEq(honey.balanceOf(staker2) - balanceBefore, 3_000);
+        _weight(child, staker1, 0, 0);
+        _weight(1, staker1, 0, 0);
+        vm.prank(address(core));
+        sortitionModule.unlockStake(staker2, 2_000);
+        sortitionModule.withdrawLeftoverPNK(staker2);
+        assertEq(honey.balanceOf(staker2) - balanceBefore, 5_000);
+    }
+
     function testReassignedDelegateIsNotDrawnUnderOldIdentity() public {
         _stake(staker2, child, 5_000);
         _drawing();
