@@ -244,6 +244,14 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         if (application.status != ApplicationStatus.Challenged) revert InvalidStatus();
         if (block.timestamp < application.responseDeadline) revert ResponseWindowOpen();
         if (application.defender == address(0)) {
+            if (applicationDisputeOpened[applicationId]) {
+                try arbitrator.getRuling(application.disputeId) returns (bool ruled, uint256 ruling) {
+                    if (ruled && ruling == 0) {
+                        _closeApplicationWithoutDecision(applicationId, application);
+                        return;
+                    }
+                } catch {}
+            }
             _rejectApplication(applicationId, application);
         } else {
             if (applicationDisputeOpened[applicationId]) revert InvalidStatus();
@@ -254,10 +262,15 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
     function resolveApplication(uint256 applicationId) external {
         Application storage application = applications[applicationId];
         if (application.status != ApplicationStatus.Challenged) revert InvalidStatus();
-        if (application.defender == address(0) || !applicationDisputeOpened[applicationId]) revert InvalidStatus();
+        if (!applicationDisputeOpened[applicationId]) revert InvalidStatus();
 
         (bool ruled, uint256 ruling) = arbitrator.getRuling(application.disputeId);
         if (!ruled) revert NotRuled();
+        if (ruling == 0) {
+            _closeApplicationWithoutDecision(applicationId, application);
+            return;
+        }
+        if (application.defender == address(0)) revert InvalidStatus();
         if (ruling == 1) {
             application.status = ApplicationStatus.Verified;
             _status[application.account] = IdentityStatus.Verified;
@@ -277,15 +290,13 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
             emit ApplicationFinalized(applicationId, application.account);
         } else if (ruling == 2) {
             _rejectApplication(applicationId, application);
-            if (application.defender != address(0)) {
-                stakeRegistry.slash(
-                    application.defender,
-                    StakeContext.REGISTRY_RESPONSE_BOND,
-                    _applicationResponseLockId(applicationId),
-                    application.challenger,
-                    responseBond
-                );
-            }
+            stakeRegistry.slash(
+                application.defender,
+                StakeContext.REGISTRY_RESPONSE_BOND,
+                _applicationResponseLockId(applicationId),
+                application.challenger,
+                responseBond
+            );
         } else {
             revert InvalidRuling();
         }
@@ -387,6 +398,8 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
                 memberChallenge.challenger,
                 responseBond
             );
+        } else if (ruling == 0) {
+            _closeMemberChallengeWithoutDecision(challengeId, memberChallenge);
         } else {
             revert InvalidRuling();
         }
@@ -443,12 +456,14 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
             _applicationChallengeLockId(applicationId),
             challengeBond
         );
-        stakeRegistry.release(
-            application.defender,
-            StakeContext.REGISTRY_RESPONSE_BOND,
-            _applicationResponseLockId(applicationId),
-            responseBond
-        );
+        if (application.defender != address(0)) {
+            stakeRegistry.release(
+                application.defender,
+                StakeContext.REGISTRY_RESPONSE_BOND,
+                _applicationResponseLockId(applicationId),
+                responseBond
+            );
+        }
         emit ApplicationNoDecision(applicationId, application.account);
     }
 

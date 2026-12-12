@@ -129,6 +129,56 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(token.balanceOf(challenger), 20 ether);
     }
 
+    function testNoDecisionClosesApplicationAndReleasesEveryBond() public {
+        uint256 applicationId = _apply(applicant, "proof");
+        vm.prank(challenger);
+        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("challenge"));
+        vm.prank(applicant);
+        registry.defendApplication(applicationId, keccak256("response"));
+
+        arbitrator.rule(disputeId, 0);
+        registry.resolveApplication(applicationId);
+
+        assertFalse(registry.isVerified(applicant));
+        assertEq(stakeRegistry.lockedBalanceOf(applicant), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
+        _apply(applicant, "new proof");
+    }
+
+    function testFinalNoDecisionAllowsUndefendedApplicationToRecoverBonds() public {
+        uint256 applicationId = _apply(applicant, "proof");
+        vm.prank(challenger);
+        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("challenge"));
+
+        arbitrator.rule(disputeId, 0);
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        registry.claimApplicationDefault(applicationId);
+
+        assertFalse(registry.isVerified(applicant));
+        assertEq(stakeRegistry.withdrawableBalanceOf(applicant), 100 ether);
+        assertEq(stakeRegistry.withdrawableBalanceOf(challenger), 100 ether);
+    }
+
+    function testNoDecisionClosesMemberChallengeAndAllowsExit() public {
+        _verifyUnchallenged(member);
+        vm.prank(challenger);
+        uint256 challengeId = registry.challengeMember(member, keccak256("challenge"));
+        vm.prank(member);
+        uint256 disputeId = registry.defendMember(challengeId, keccak256("response"));
+
+        arbitrator.rule(disputeId, 0);
+        registry.resolveMemberChallenge(challengeId);
+        assertEq(registry.activeMemberChallengeOf(member), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
+        vm.prank(member);
+        registry.requestExit();
+        vm.warp(block.timestamp + EXIT_DELAY);
+        vm.prank(member);
+        registry.finalizeExit();
+        assertEq(stakeRegistry.lockedBalanceOf(member), 0);
+    }
+
     function testApplicationDefaultIfNobodyDefends() public {
         uint256 applicationId = _apply(applicant, "proof");
 

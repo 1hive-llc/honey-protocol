@@ -78,6 +78,19 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
         assertEq(target.value(), 42);
     }
 
+    function testNoDecisionRefundsActionBondsWithoutExecution() public {
+        uint256 actionId = _scheduleChallengeAndDispute();
+        _drawVoteAndExecuteKlerosRuling(0, 0);
+        vm.warp(block.timestamp + 1 days);
+        executor.resolve(actionId);
+        assertEq(bondToken.balanceOf(submitter), 100 ether);
+        assertEq(bondToken.balanceOf(challenger), 100 ether);
+        assertEq(bondToken.balanceOf(address(executor)), 0);
+        assertEq(target.value(), 0);
+        vm.expectRevert(OptimisticExecutor.NotExecutable.selector);
+        executor.execute(actionId);
+    }
+
     function testFeePotIsObservableAndUsableByExecutor() public {
         uint256 startingBalance = adapter.feePotBalance();
         assertEq(startingBalance, 100 ether);

@@ -396,6 +396,8 @@ contract OptimisticExecutor {
                 _transferBond(action.bondToken, challenge.challenger, challenge.challengerBond);
             }
             emit ActionRejected(actionId, action.disputeId);
+        } else if (ruling == 0) {
+            _closeWithoutDecision(actionId, action, challenge);
         } else {
             revert InvalidRuling();
         }
