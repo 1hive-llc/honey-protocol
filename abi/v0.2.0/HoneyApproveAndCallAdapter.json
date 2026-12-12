@@ -12,6 +12,11 @@
           "name": "stakeRegistry_",
           "type": "address",
           "internalType": "contract IStakeRegistry"
+        },
+        {
+          "name": "manager_",
+          "type": "address",
+          "internalType": "contract ContentChallengeManager"
         }
       ],
       "stateMutability": "nonpayable"
@@ -25,6 +30,19 @@
           "name": "",
           "type": "address",
           "internalType": "contract IERC20"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "manager",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract ContentChallengeManager"
         }
       ],
       "stateMutability": "view"
@@ -118,6 +136,22 @@
     },
     {
       "type": "error",
+      "name": "LockLimitExceeded",
+      "inputs": [
+        {
+          "name": "required",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "allowed",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
       "name": "ReentrancyGuardReentrantCall",
       "inputs": []
     },
@@ -139,6 +173,7 @@
   ],
   "selectors": {
     "honey()": "0x36b2c4b2",
+    "manager()": "0x481c6a75",
     "receiveApproval(address,uint256,address,bytes)": "0x8f4ffcb1",
     "stakeRegistry()": "0x68304835"
   }

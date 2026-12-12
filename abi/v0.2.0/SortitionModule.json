@@ -1232,6 +1232,11 @@
     },
     {
       "type": "error",
+      "name": "InvalidWeightStrategy",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "KMustBeGreaterThanOne",
       "inputs": []
     },

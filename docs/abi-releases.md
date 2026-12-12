@@ -5,19 +5,35 @@ Each contract file contains the compiler ABI and the function signatures with th
 four-byte selectors. `manifest.json` maps contracts to source files and the effective
 compiler version and settings recorded by Forge. `SHA256SUMS` covers the manifest and
 each contract file. Releases include the first-party ABIs with callable or observable
-entries and the four upstream contracts used by the SDK.
+entries and the vendored Disputes components used by the SDK and deployment checks.
 
 To verify the current release after installing the dependencies, run:
 
 ```sh
 npm run abi:check
-(cd abi/v0.1.0 && sha256sum -c SHA256SUMS)
+(cd abi/v0.2.0 && sha256sum -c SHA256SUMS)
 ```
 
 To prepare a new release, bump the version in `package.json` and its lockfile and run
 `npm run abi:export`. Commit the new directory alongside the corresponding source.
 Keep earlier release directories intact. Consumers should record both the full Git
 revision and the ABI release version.
+
+## Upgrade to v0.2.0
+
+Pin the new ABI and deployment addresses together. Historical v0.1.0 remains
+available for the contracts it described.
+
+| Contract surface | Consumer change |
+| --- | --- |
+| `IdentityDelegationRegistry` | Constructor now takes the selected identity registry and sortition module. `setDelegate(wallet, true)` creates a proposal. The wallet calls `acceptDelegation(root)` before `DelegateSet` reflects an active delegation. |
+| `StakeRegistry` | Replace `managers(address)` with `contextManager(bytes32)` or `depositors(address)`. Replace `setManager(address,bool)` with `setManager(bytes32,address)` and use `activateManager(bytes32)` for scheduled changes. The `ManagerSet` event is now `ManagerSet(bytes32,address)`. Use `approveManager` for depositor consent. `depositFor` pulls the tokens from the authorized caller. |
+| `ContentChallengeManager` | Replace `challengeByLocalDispute(uint256)` with `challengeByLocalDispute(address,uint256)`. Read `challengeArbitrator` and `settlements` for per-case terms. Index escrow deposits and `ContributionClaimed`, and call `claimContribution` after a terminal outcome. `feeSpent` is recorded at claim time. |
+| `KlerosOptimisticArbitratorAdapter` | Extra data, fee token and delay are fixed at deployment. `setAutomationCourtExtraData`, `setFeeToken` and `setOpenRulingFinalityDelay` were removed. Only configured requesters open cases, and only the opening requester submits evidence through the adapter. Use `fundFeePot` and `feePotBalance` for sponsorship. |
+| `OptimisticExecutor`, `OptimisticIdentityRegistry` | A deferred dispute opening can return ID 0, which is also a valid ID. Check the case state and opening event. Use the neutral terminal state or cancellation event for a no-decision outcome, and retry deferred openings within the response window. |
+| `HoneyApproveAndCallAdapter` | Constructor also takes the fixed manager. Open and fund payloads no longer carry a manager address. Open includes a signed maximum lock and the fund amount caps its allocation. Follow the [signed payload decoder](content-challenge-deployment.md#signed-approve-and-call-data). |
+| Ownership | `transferOwnership` or `changeOwner` nominates a contract as pending owner. Call `acceptOwnership` from that address and index the completed ownership event separately from the nomination. |
+| Test-only contracts | `HoneyCourtMVP`, `StakeWeightStrategy` and the scaffold's `IStakeWeightStrategy` are absent from v0.2.0. Use `HoneyStakeWeightStrategy` for production sortition. |
 
 ## SDK compatibility
 

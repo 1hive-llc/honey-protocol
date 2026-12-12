@@ -90,6 +90,25 @@
     },
     {
       "type": "function",
+      "name": "disputeRequester",
+      "inputs": [
+        {
+          "name": "localDisputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "requester",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "disputeRequesterCount",
       "inputs": [],
       "outputs": [
@@ -661,6 +680,7 @@
     "arbitrationCost()": "0x697b05a2",
     "automationCourtExtraData()": "0x496456e7",
     "createDispute(uint8,bytes)": "0xe709d538",
+    "disputeRequester(uint256)": "0xad2bee8c",
     "disputeRequesterCount()": "0xaf73326d",
     "disputeRequesters(address)": "0xa4123229",
     "disputes(uint256)": "0x564a565d",
