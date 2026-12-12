@@ -5,6 +5,7 @@ import {IERC20 as KlerosIERC20} from "@openzeppelin/contracts/token/ERC20/IERC20
 import {KlerosCore_TestBase} from "../vendor/kleros-v2/contracts/test/foundry/KlerosCore_TestBase.sol";
 import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
+import {StakeContext} from "../src/staking/StakeContext.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {
     IKlerosCoreForOptimisticAdapter,
@@ -45,7 +46,7 @@ contract ContentChallengeKlerosE2ETest is KlerosCore_TestBase {
         vm.startPrank(owner);
         ratesConverter.changeCurrencyRates(KlerosIERC20(address(hny)), uint64(0.01 ether), 18);
         core.changeAcceptedFeeTokens(KlerosIERC20(address(hny)), true);
-        stakeRegistry.setManager(address(manager), true);
+        stakeRegistry.setManager(StakeContext.CONTENT_CHALLENGE, address(manager));
         adapter.setDisputeRequester(address(manager), true);
         vm.stopPrank();
 
@@ -110,6 +111,7 @@ contract ContentChallengeKlerosE2ETest is KlerosCore_TestBase {
         vm.startPrank(account);
         hny.approve(address(stakeRegistry), type(uint256).max);
         stakeRegistry.deposit(amount);
+        stakeRegistry.approveManager(StakeContext.CONTENT_CHALLENGE, address(manager), type(uint256).max);
         vm.stopPrank();
     }
 }

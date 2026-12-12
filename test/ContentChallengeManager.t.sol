@@ -73,7 +73,7 @@ contract ContentChallengeManagerTest is Test {
         manager = new ContentChallengeManager(registry, arbitrator, treasury, TARGET, RESPONSE_DURATION, owner);
 
         vm.prank(owner);
-        registry.setManager(address(manager), true);
+        registry.setManager(StakeContext.CONTENT_CHALLENGE, address(manager));
 
         _fundAndDeposit(challenger, 500 ether);
         _fundAndDeposit(respondent, 500 ether);
@@ -203,6 +203,7 @@ contract ContentChallengeManagerTest is Test {
 
         hny.mint(challenger, TARGET);
         vm.startPrank(challenger);
+        miniMeRegistry.approveManager(StakeContext.CONTENT_CHALLENGE, address(miniMeManager), TARGET);
         hny.approve(address(miniMeRegistry), 40 ether);
         miniMeRegistry.deposit(40 ether);
         hny.approveAndCall(
@@ -248,6 +249,7 @@ contract ContentChallengeManagerTest is Test {
 
         hny.mint(challenger, TARGET);
         vm.startPrank(challenger);
+        miniMeRegistry.approveManager(StakeContext.CONTENT_CHALLENGE, address(miniMeManager), TARGET);
         hny.approve(address(miniMeRegistry), TARGET);
         miniMeRegistry.deposit(TARGET);
         miniMeManager.openChallenge(CONTENT_ID, CASE_HASH, respondent, "ipfs://challenge");
@@ -255,6 +257,7 @@ contract ContentChallengeManagerTest is Test {
 
         hny.mint(supporterA, TARGET);
         vm.startPrank(supporterA);
+        miniMeRegistry.approveManager(StakeContext.CONTENT_CHALLENGE, address(miniMeManager), TARGET);
         hny.approve(address(miniMeRegistry), 25 ether);
         miniMeRegistry.deposit(25 ether);
         hny.approveAndCall(
@@ -353,6 +356,7 @@ contract ContentChallengeManagerTest is Test {
         vm.startPrank(account);
         token.approve(address(registry), type(uint256).max);
         registry.deposit(amount);
+        registry.approveManager(StakeContext.CONTENT_CHALLENGE, address(manager), type(uint256).max);
         vm.stopPrank();
     }
 
@@ -373,8 +377,8 @@ contract ContentChallengeManagerTest is Test {
         adapter = new HoneyApproveAndCallAdapter(hny, miniMeRegistry);
 
         vm.startPrank(owner);
-        miniMeRegistry.setManager(address(miniMeManager), true);
-        miniMeRegistry.setManager(address(adapter), true);
+        miniMeRegistry.setManager(StakeContext.CONTENT_CHALLENGE, address(miniMeManager));
+        miniMeRegistry.setDepositor(address(adapter), true);
         miniMeManager.setIntentExecutor(address(adapter), true);
         vm.stopPrank();
     }

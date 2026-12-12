@@ -28,11 +28,14 @@ interface IStakeRegistry {
 
     function deposit(uint256 amount) external;
 
-    /// @notice Credit tokens already transferred into the registry to `account`.
+    /// @notice Pull tokens from an authorized depositor and credit them to `account`.
     /// @dev Intended for tightly-scoped adapters such as MiniMe approveAndCall receivers.
     function depositFor(address account, uint256 amount) external;
 
     function withdraw(uint256 amount) external;
+
+    /// @notice Approve allocations of up to amount by the current manager for a context.
+    function approveManager(bytes32 context, address manager, uint256 amount) external;
 
     /// @notice Lock existing deposited stake into a protocol context.
     function allocate(address account, bytes32 context, bytes32 lockId, uint256 amount) external;

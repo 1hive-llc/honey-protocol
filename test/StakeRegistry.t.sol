@@ -2,18 +2,47 @@
 pragma solidity ^0.8.24;
 
 import "forge-std/Test.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {IERC20} from "../src/token/IERC20.sol";
+import {SafeERC20} from "../src/token/SafeERC20.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
 import {MockMiniMeHoney} from "../src/mocks/MockMiniMeHoney.sol";
 import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdapter.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {StakeContext} from "../src/staking/StakeContext.sol";
 
+contract RegistryModuleFixture {}
+
+contract DepositTokenFixture is ERC20 {
+    StakeRegistry private registry;
+    bool private shortTransfer;
+    uint256 public observedBalance;
+    bytes4 public callbackError;
+
+    constructor() ERC20("Fixture token", "FIX") {}
+
+    function setUpDeposit(StakeRegistry registry_, bool shortTransfer_) external {
+        registry = registry_;
+        shortTransfer = shortTransfer_;
+        _mint(msg.sender, 100 ether);
+    }
+
+    function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
+        observedBalance = registry.totalBalanceOf(from);
+        (bool success, bytes memory reason) = address(registry).call(abi.encodeCall(StakeRegistry.deposit, (0)));
+        require(!success);
+        callbackError = bytes4(reason);
+        return super.transferFrom(from, to, shortTransfer ? amount - 1 : amount);
+    }
+}
+
 contract StakeRegistryTest is Test {
     MockERC20 token;
     StakeRegistry registry;
 
     address owner = address(0xA11CE);
-    address manager = address(0xB0B);
+    address manager;
+    address depositor;
     address user = address(0xCAFE);
     address recipient = address(0xDAD);
 
@@ -24,12 +53,26 @@ contract StakeRegistryTest is Test {
         token = new MockERC20("Stake Token", "STK");
         registry = new StakeRegistry(token, owner);
 
-        vm.prank(owner);
-        registry.setManager(manager, true);
+        manager = address(new RegistryModuleFixture());
+        depositor = address(new RegistryModuleFixture());
+        vm.startPrank(owner);
+        registry.setManager(StakeContext.IDENTITY_BOND, manager);
+        registry.setManager(StakeContext.HUMAN_COURT_ACTIVE, manager);
+        registry.setManager(StakeContext.STAKE_COURT_ACTIVE, manager);
+        registry.setManager(StakeContext.OPTIMISTIC_EXECUTION_BOND, manager);
+        registry.setManager(StakeContext.CONTENT_CHALLENGE, manager);
+        registry.setDepositor(depositor, true);
+        vm.stopPrank();
 
         token.mint(user, 1_000 ether);
-        vm.prank(user);
+        vm.startPrank(user);
         token.approve(address(registry), type(uint256).max);
+        registry.approveManager(StakeContext.IDENTITY_BOND, manager, type(uint256).max);
+        registry.approveManager(StakeContext.HUMAN_COURT_ACTIVE, manager, type(uint256).max);
+        registry.approveManager(StakeContext.STAKE_COURT_ACTIVE, manager, type(uint256).max);
+        registry.approveManager(StakeContext.OPTIMISTIC_EXECUTION_BOND, manager, type(uint256).max);
+        registry.approveManager(StakeContext.CONTENT_CHALLENGE, manager, type(uint256).max);
+        vm.stopPrank();
     }
 
     function testDepositAndWithdraw() public {
@@ -51,25 +94,53 @@ contract StakeRegistryTest is Test {
         assertEq(token.balanceOf(user), 940 ether);
     }
 
-    function testOnlyManagerCanDepositForTokensAlreadyReceived() public {
+    function testDepositorFundsTheirOwnCredit() public {
         token.mint(address(registry), 25 ether);
-
-        vm.prank(user);
-        vm.expectRevert(StakeRegistry.NotManager.selector);
-        registry.depositFor(user, 25 ether);
+        token.mint(depositor, 25 ether);
 
         vm.prank(manager);
+        vm.expectRevert(StakeRegistry.NotDepositor.selector);
         registry.depositFor(user, 25 ether);
+
+        vm.startPrank(depositor);
+        token.approve(address(registry), 25 ether);
+        registry.depositFor(user, 25 ether);
+        vm.stopPrank();
 
         assertEq(registry.totalBalanceOf(user), 25 ether);
-        assertEq(registry.withdrawableBalanceOf(user), 25 ether);
         assertEq(registry.totalDeposited(), 25 ether);
+        assertEq(token.balanceOf(depositor), 0);
+        assertEq(token.balanceOf(address(registry)), 50 ether);
     }
 
-    function testDepositForRequiresTokenBalanceBacking() public {
-        vm.prank(manager);
-        vm.expectRevert(StakeRegistry.InsufficientWithdrawable.selector);
+    function testDepositForDoesNotCreditUnallocatedSurplus() public {
+        token.mint(address(registry), 25 ether);
+        vm.prank(depositor);
+        vm.expectRevert(SafeERC20.SafeERC20CallFailed.selector);
         registry.depositFor(user, 1 ether);
+        assertEq(registry.totalDeposited(), 0);
+    }
+
+    function testDepositCreditsOnlyAfterConfirmedReceipt() public {
+        DepositTokenFixture fixture = new DepositTokenFixture();
+        StakeRegistry ledger = new StakeRegistry(IERC20(address(fixture)), owner);
+        fixture.setUpDeposit(ledger, false);
+        fixture.approve(address(ledger), 10 ether);
+        ledger.deposit(10 ether);
+        assertEq(fixture.observedBalance(), 0);
+        assertEq(fixture.callbackError(), bytes4(keccak256("ReentrancyGuardReentrantCall()")));
+        assertEq(ledger.totalBalanceOf(address(this)), 10 ether);
+    }
+
+    function testDepositRejectsShortDelivery() public {
+        DepositTokenFixture fixture = new DepositTokenFixture();
+        StakeRegistry ledger = new StakeRegistry(IERC20(address(fixture)), owner);
+        fixture.setUpDeposit(ledger, true);
+        fixture.approve(address(ledger), 10 ether);
+        vm.expectRevert(StakeRegistry.IncorrectDeposit.selector);
+        ledger.deposit(10 ether);
+        assertEq(ledger.totalDeposited(), 0);
+        assertEq(fixture.balanceOf(address(ledger)), 0);
     }
 
     function testMiniMeApproveRequiresZeroReset() public {
@@ -93,7 +164,7 @@ contract StakeRegistryTest is Test {
         HoneyApproveAndCallAdapter adapter = new HoneyApproveAndCallAdapter(hny, miniMeRegistry);
 
         vm.prank(owner);
-        miniMeRegistry.setManager(address(adapter), true);
+        miniMeRegistry.setDepositor(address(adapter), true);
 
         hny.mint(user, 100 ether);
         vm.prank(user);
@@ -191,22 +262,74 @@ contract StakeRegistryTest is Test {
         registry.spendLocked(user, StakeContext.IDENTITY_BOND, lockA, recipient, 10 ether);
     }
 
-    function testOnlyOwnerCanSetManagersAndTransferOwnership() public {
-        address newManager = address(0x1234);
+    function testOwnershipRequiresPendingOwnerAcceptance() public {
+        address dao = address(new RegistryModuleFixture());
         vm.prank(user);
         vm.expectRevert(StakeRegistry.NotOwner.selector);
-        registry.setManager(newManager, true);
+        registry.transferOwnership(dao);
 
         vm.prank(owner);
-        registry.transferOwnership(user);
+        registry.transferOwnership(dao);
+        assertEq(registry.owner(), owner);
+        assertEq(registry.pendingOwner(), dao);
+        vm.prank(dao);
+        registry.acceptOwnership();
+        assertEq(registry.owner(), dao);
+        assertEq(registry.pendingOwner(), address(0));
+    }
 
+    function testContextManagerMustBeAContract() public {
         vm.prank(owner);
-        vm.expectRevert(StakeRegistry.NotOwner.selector);
-        registry.setManager(newManager, true);
+        vm.expectRevert(StakeRegistry.InvalidManager.selector);
+        registry.setManager(StakeContext.REGISTRY_RESPONSE_BOND, user);
+        assertEq(registry.contextManager(StakeContext.REGISTRY_RESPONSE_BOND), address(0));
+    }
 
+    function testManagerChangeKeepsOldLocksWithCreatorAndEnablesRecovery() public {
+        _deposit(user, 30 ether);
+        vm.prank(manager);
+        registry.allocate(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
+
+        address replacement = address(new RegistryModuleFixture());
+        vm.prank(owner);
+        registry.setManager(StakeContext.IDENTITY_BOND, replacement);
+        assertEq(registry.contextManager(StakeContext.IDENTITY_BOND), manager);
+        vm.warp(block.timestamp + registry.MANAGER_CHANGE_DELAY());
+        registry.activateManager(StakeContext.IDENTITY_BOND);
+
+        vm.prank(replacement);
+        vm.expectRevert(StakeRegistry.NotManager.selector);
+        registry.release(user, StakeContext.IDENTITY_BOND, lockA, 1 ether);
         vm.prank(user);
-        registry.setManager(newManager, true);
-        assertTrue(registry.managers(newManager));
+        vm.expectRevert(StakeRegistry.RecoveryNotReady.selector);
+        registry.releaseRetiredLock(StakeContext.IDENTITY_BOND, lockA);
+        vm.warp(block.timestamp + registry.MANAGER_CHANGE_DELAY());
+        vm.prank(user);
+        registry.releaseRetiredLock(StakeContext.IDENTITY_BOND, lockA);
+        assertEq(registry.withdrawableBalanceOf(user), 30 ether);
+    }
+
+    function testManagerAllocationRequiresAccountConsentForItsContext() public {
+        _deposit(user, 10 ether);
+        vm.prank(user);
+        registry.approveManager(StakeContext.IDENTITY_BOND, manager, 5 ether);
+        vm.startPrank(manager);
+        registry.allocate(user, StakeContext.IDENTITY_BOND, lockA, 5 ether);
+        vm.expectRevert(StakeRegistry.LockNotApproved.selector);
+        registry.allocate(user, StakeContext.IDENTITY_BOND, lockB, 1 ether);
+        vm.stopPrank();
+        assertEq(registry.withdrawableBalanceOf(user), 5 ether);
+    }
+
+    function testStakeCannotBeTransferredToItsOwnLedger() public {
+        _deposit(user, 20 ether);
+        vm.startPrank(manager);
+        registry.allocate(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
+        vm.expectRevert(StakeRegistry.InvalidRecipient.selector);
+        registry.spendLocked(user, StakeContext.IDENTITY_BOND, lockA, address(registry), 10 ether);
+        vm.stopPrank();
+        assertEq(registry.totalDeposited(), 20 ether);
+        assertEq(registry.lockedBalanceOf(user), 10 ether);
     }
 
     function testInsufficientAndZeroAmountReverts() public {

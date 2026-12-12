@@ -40,7 +40,9 @@ contract OptimisticExecutorHoneyCourtTest is Test {
         executor = new OptimisticExecutor(owner);
         target = new MockTarget();
 
-        stakeRegistry.setManager(address(court), true);
+        stakeRegistry.setManager(StakeContext.HUMAN_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.STAKE_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.ESCALATION_BOND, address(court));
         executor.createAgreement(
             token,
             court,
@@ -118,6 +120,9 @@ contract OptimisticExecutorHoneyCourtTest is Test {
         token.approve(address(executor), type(uint256).max);
         token.approve(address(stakeRegistry), type(uint256).max);
         stakeRegistry.deposit(amount);
+        stakeRegistry.approveManager(StakeContext.HUMAN_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.STAKE_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.ESCALATION_BOND, address(court), type(uint256).max);
         vm.stopPrank();
     }
 }

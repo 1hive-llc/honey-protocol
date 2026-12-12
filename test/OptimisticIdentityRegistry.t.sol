@@ -62,8 +62,11 @@ contract OptimisticIdentityRegistryTest is Test {
             stakeRegistry, arbitrator, BOND, BOND, BOND, CHALLENGE_DURATION, RESPONSE_DURATION, EXIT_DELAY
         );
 
-        vm.prank(owner);
-        stakeRegistry.setManager(address(registry), true);
+        vm.startPrank(owner);
+        stakeRegistry.setManager(StakeContext.IDENTITY_BOND, address(registry));
+        stakeRegistry.setManager(StakeContext.REGISTRY_CHALLENGE_BOND, address(registry));
+        stakeRegistry.setManager(StakeContext.REGISTRY_RESPONSE_BOND, address(registry));
+        vm.stopPrank();
 
         _fundAndDeposit(applicant, 100 ether);
         _fundAndDeposit(challenger, 100 ether);
@@ -284,6 +287,9 @@ contract OptimisticIdentityRegistryTest is Test {
         vm.startPrank(account);
         token.approve(address(stakeRegistry), type(uint256).max);
         stakeRegistry.deposit(amount);
+        stakeRegistry.approveManager(StakeContext.IDENTITY_BOND, address(registry), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.REGISTRY_CHALLENGE_BOND, address(registry), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.REGISTRY_RESPONSE_BOND, address(registry), type(uint256).max);
         vm.stopPrank();
     }
 }

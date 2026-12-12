@@ -10,9 +10,12 @@ import {ContentChallengeManager} from "../src/content/ContentChallengeManager.so
 import {MockMiniMeHoney} from "../src/mocks/MockMiniMeHoney.sol";
 import {KlerosOptimisticArbitratorAdapter} from "../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
 import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdapter.sol";
+import {StakeContext} from "../src/staking/StakeContext.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {KlerosCore} from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
 import {ContentArbitratorMock} from "./ContentChallengeManager.t.sol";
+
+contract DeploymentOwnerFixture {}
 
 contract DeployContentChallengeTest is Test {
     MockMiniMeHoney private token;
@@ -22,9 +25,8 @@ contract DeployContentChallengeTest is Test {
     DeployContentChallengeLayer private layerScript;
     DeployContentChallengeManagerOnCanonicalStake private canonicalScript;
 
-    string private deployerKey;
     address private deployer;
-    address private registryOwner = makeAddr("registry owner");
+    address private registryOwner;
     address private managerOwner = makeAddr("manager owner");
     address private arbitratorOwner = makeAddr("arbitrator owner");
     address private treasury = makeAddr("treasury");
@@ -33,17 +35,16 @@ contract DeployContentChallengeTest is Test {
     uint64 private constant FINALITY_DELAY = 2 hours;
 
     function setUp() public {
-        uint256 key;
-        (deployer, key) = makeAddrAndKey("synthetic deployer");
+        deployer = makeAddr("synthetic deployer");
+        registryOwner = address(new DeploymentOwnerFixture());
         token = new MockMiniMeHoney("Synthetic Honey", "HNY");
         core = new KlerosCore();
-        canonicalRegistry = new StakeRegistry(token, deployer);
+        canonicalRegistry = new StakeRegistry(token, registryOwner);
         existingArbitrator = new ContentArbitratorMock(1 ether);
         layerScript = new DeployContentChallengeLayer();
         canonicalScript = new DeployContentChallengeManagerOnCanonicalStake();
 
-        deployerKey = vm.toString(bytes32(key));
-        vm.setEnv("DEPLOYER_PRIVATE_KEY", deployerKey);
+        vm.setEnv("DEPLOYER", vm.toString(deployer));
         vm.setEnv("STAKE_TOKEN", vm.toString(address(token)));
         vm.setEnv("STAKE_REGISTRY_OWNER", vm.toString(registryOwner));
         vm.setEnv("STAKE_REGISTRY", vm.toString(address(canonicalRegistry)));
@@ -75,6 +76,9 @@ contract DeployContentChallengeTest is Test {
             HoneyApproveAndCallAdapter adapter
         ) = layerScript.run();
 
+        assertEq(registry.pendingOwner(), registryOwner);
+        vm.prank(registryOwner);
+        registry.acceptOwnership();
         assertEq(registry.owner(), registryOwner);
         assertEq(arbitrator.owner(), arbitratorOwner);
         assertEq(address(arbitrator.klerosCore()), address(core));
@@ -86,7 +90,6 @@ contract DeployContentChallengeTest is Test {
     }
 
     function _checkCanonicalRegistry() private {
-        vm.setEnv("STAKE_REGISTRY_OWNER", vm.toString(deployer));
         address member = makeAddr("existing staker");
         token.mint(member, 10 ether);
         vm.startPrank(member);
@@ -96,17 +99,23 @@ contract DeployContentChallengeTest is Test {
 
         (ContentChallengeManager manager, HoneyApproveAndCallAdapter adapter) = canonicalScript.run();
 
-        assertEq(canonicalRegistry.owner(), deployer);
+        vm.startPrank(registryOwner);
+        canonicalRegistry.setDepositor(address(adapter), true);
+        canonicalRegistry.setManager(StakeContext.CONTENT_CHALLENGE, address(manager));
+        vm.stopPrank();
+        vm.warp(block.timestamp + canonicalRegistry.MANAGER_CHANGE_DELAY());
+        canonicalRegistry.activateManager(StakeContext.CONTENT_CHALLENGE);
+        assertEq(canonicalRegistry.owner(), registryOwner);
         assertEq(canonicalRegistry.totalBalanceOf(member), 10 ether);
         _assertWiring(canonicalRegistry, manager, adapter, address(existingArbitrator));
         _openChallenge(canonicalRegistry, manager, adapter);
     }
 
     function _checkRejectedInputs() private {
-        vm.setEnv("DEPLOYER_PRIVATE_KEY", "");
-        vm.expectRevert();
+        vm.setEnv("DEPLOYER", vm.toString(address(0)));
+        vm.expectRevert(DeployContentChallengeLayer.ZeroRoleAddress.selector);
         layerScript.run();
-        vm.setEnv("DEPLOYER_PRIVATE_KEY", deployerKey);
+        vm.setEnv("DEPLOYER", vm.toString(deployer));
 
         vm.setEnv("CONTENT_CHALLENGE_TREASURY", vm.toString(address(0)));
         vm.expectRevert(DeployContentChallengeLayer.ZeroRoleAddress.selector);
@@ -118,11 +127,11 @@ contract DeployContentChallengeTest is Test {
         layerScript.run();
         vm.setEnv("CONTENT_CHALLENGE_RESPONSE_DURATION", vm.toString(uint256(RESPONSE_DURATION)));
 
-        vm.setEnv("STAKE_REGISTRY_OWNER", vm.toString(registryOwner));
+        vm.setEnv("STAKE_REGISTRY_OWNER", vm.toString(deployer));
         vm.expectRevert(DeployContentChallengeManagerOnCanonicalStake.RegistryOwnerMismatch.selector);
         canonicalScript.run();
 
-        vm.setEnv("STAKE_REGISTRY_OWNER", vm.toString(deployer));
+        vm.setEnv("STAKE_REGISTRY_OWNER", vm.toString(registryOwner));
         vm.setEnv("STAKE_TOKEN", vm.toString(address(new MockMiniMeHoney("Other Token", "OTHER"))));
         vm.expectRevert(DeployContentChallengeManagerOnCanonicalStake.RegistryStakeTokenMismatch.selector);
         canonicalScript.run();
@@ -143,8 +152,8 @@ contract DeployContentChallengeTest is Test {
         assertEq(manager.owner(), managerOwner);
         assertEq(manager.sideFundingTarget(), FUNDING_TARGET);
         assertEq(manager.responseDuration(), RESPONSE_DURATION);
-        assertTrue(registry.managers(address(manager)));
-        assertTrue(registry.managers(address(adapter)));
+        assertEq(registry.contextManager(StakeContext.CONTENT_CHALLENGE), address(manager));
+        assertTrue(registry.depositors(address(adapter)));
         assertTrue(manager.intentExecutors(address(adapter)));
     }
 
@@ -162,9 +171,11 @@ contract DeployContentChallengeTest is Test {
                 evidenceURI: "ipfs://synthetic-evidence"
             });
         bytes memory intent = abi.encode(HoneyApproveAndCallAdapter.Intent.OpenContentChallenge, abi.encode(payload));
-        vm.prank(challenger);
+        vm.startPrank(challenger);
+        registry.approveManager(StakeContext.CONTENT_CHALLENGE, address(manager), FUNDING_TARGET);
         assertTrue(token.approveAndCall(address(adapter), FUNDING_TARGET, intent));
+        vm.stopPrank();
         assertEq(manager.nextChallengeId(), 2);
-        assertEq(registry.lockedBalanceOf(challenger), FUNDING_TARGET);
+        assertEq(token.balanceOf(address(manager)), FUNDING_TARGET);
     }
 }

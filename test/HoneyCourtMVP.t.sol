@@ -32,7 +32,9 @@ contract HoneyCourtMVPTest is Test {
         weightStrategy = new StakeWeightStrategy();
         court = new HoneyCourtMVP(stakeRegistry, identityRegistry, weightStrategy, ESCALATION_BOND, owner);
 
-        stakeRegistry.setManager(address(court), true);
+        stakeRegistry.setManager(StakeContext.HUMAN_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.STAKE_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.ESCALATION_BOND, address(court));
 
         _fundAndDeposit(unverified, 1_000 ether);
         _fundAndDeposit(human, 1_000 ether);
@@ -129,6 +131,9 @@ contract HoneyCourtMVPTest is Test {
         vm.startPrank(account);
         token.approve(address(stakeRegistry), type(uint256).max);
         stakeRegistry.deposit(amount);
+        stakeRegistry.approveManager(StakeContext.HUMAN_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.STAKE_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.ESCALATION_BOND, address(court), type(uint256).max);
         vm.stopPrank();
     }
 }
