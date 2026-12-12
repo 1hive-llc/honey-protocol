@@ -22,6 +22,7 @@ contract RatesConverter is IRatesConverter {
 
     address public owner = msg.sender;
     mapping(IERC20 => CurrencyRate) public currencyRates; // The rate of each token denominated in ETH.
+    address public pendingOwner;
 
     // ************************************* //
     // *              Events               * //
@@ -49,8 +50,20 @@ contract RatesConverter is IRatesConverter {
     /// @notice Changes the owner of the contract.
     /// @param _owner The new owner.
     function changeOwner(address _owner) external onlyByOwner {
-        owner = _owner;
+        require(_owner.code.length > 0, OwnerOnly());
+        pendingOwner = _owner;
+        emit OwnershipTransferStarted(owner, _owner);
     }
+
+    function acceptOwnership() external {
+        require(msg.sender == pendingOwner, OwnerOnly());
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
+    }
+
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
     /// @notice Changes the currency rate of a fee token.
     /// @param _feeToken The fee token.

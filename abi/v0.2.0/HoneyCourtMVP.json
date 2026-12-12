@@ -1,0 +1,692 @@
+{
+  "abi": [
+    {
+      "type": "constructor",
+      "inputs": [
+        {
+          "name": "stakeRegistry_",
+          "type": "address",
+          "internalType": "contract IStakeRegistry"
+        },
+        {
+          "name": "identityRegistry_",
+          "type": "address",
+          "internalType": "contract IIdentityRegistry"
+        },
+        {
+          "name": "weightStrategy_",
+          "type": "address",
+          "internalType": "contract IStakeWeightStrategy"
+        },
+        {
+          "name": "escalationBond_",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "owner_",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "activateStake",
+      "inputs": [
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "activeStake",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "arbitrationCost",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "pure"
+    },
+    {
+      "type": "function",
+      "name": "createDispute",
+      "inputs": [
+        {
+          "name": "possibleRulings",
+          "type": "uint8",
+          "internalType": "uint8"
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "createDisputeInCourt",
+      "inputs": [
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "possibleRulings",
+          "type": "uint8",
+          "internalType": "uint8"
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "deactivateStake",
+      "inputs": [
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "disputes",
+      "inputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "subject",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "possibleRulings",
+          "type": "uint8",
+          "internalType": "uint8"
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "internalType": "bytes"
+        },
+        {
+          "name": "status",
+          "type": "uint8",
+          "internalType": "enum HoneyCourtMVP.DisputeStatus"
+        },
+        {
+          "name": "stakeRuling",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "humanRuling",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "escalator",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "effectiveStake",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "escalateToHumanCourt",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "escalationBond",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "getRuling",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ruled",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "ruling",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "identityRegistry",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IIdentityRegistry"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "nextDisputeId",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "owner",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "ruleHumanCourt",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "ruling",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "slashEscalationBond",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "slashRecipient",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "ruleStakeCourt",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "ruling",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "stakeRegistry",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IStakeRegistry"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "submitEvidence",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "submitter",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "evidence",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "transferOwnership",
+      "inputs": [
+        {
+          "name": "newOwner",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "weightStrategy",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IStakeWeightStrategy"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "event",
+      "name": "DisputeCreated",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "subject",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "possibleRulings",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "uint8"
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "indexed": false,
+          "internalType": "bytes"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "EscalatedToHumanCourt",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "escalator",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "EvidenceSubmitted",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "submitter",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "evidence",
+          "type": "bytes",
+          "indexed": false,
+          "internalType": "bytes"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "HumanCourtRuled",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "ruling",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "escalationBondSlashed",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "OwnershipTransferred",
+      "inputs": [
+        {
+          "name": "previousOwner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "newOwner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeActivated",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeCourtRuled",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "ruling",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "StakeDeactivated",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "indexed": true,
+          "internalType": "uint96"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "error",
+      "name": "HumanCourtRequiresVerification",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidCourt",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidDispute",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidRuling",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidStatus",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotOwner",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ZeroAddress",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ZeroAmount",
+      "inputs": []
+    }
+  ],
+  "selectors": {
+    "activateStake(uint96,uint256)": "0xc6e252b8",
+    "activeStake(address,uint96)": "0xd48a2196",
+    "arbitrationCost()": "0x697b05a2",
+    "createDispute(uint8,bytes)": "0xe709d538",
+    "createDisputeInCourt(uint96,uint8,bytes)": "0x1ac4efda",
+    "deactivateStake(uint96,uint256)": "0xa4310c17",
+    "disputes(uint256)": "0x564a565d",
+    "effectiveStake(address,uint96)": "0x130ff48b",
+    "escalateToHumanCourt(uint256)": "0x81eeb78a",
+    "escalationBond()": "0x802c9286",
+    "getRuling(uint256)": "0x4489bf15",
+    "identityRegistry()": "0x134e18f4",
+    "nextDisputeId()": "0x0db39934",
+    "owner()": "0x8da5cb5b",
+    "ruleHumanCourt(uint256,uint256,bool,address)": "0x827e4d7b",
+    "ruleStakeCourt(uint256,uint256)": "0x239352a3",
+    "stakeRegistry()": "0x68304835",
+    "submitEvidence(uint256,address,bytes)": "0x7cb57c64",
+    "transferOwnership(address)": "0xf2fde38b",
+    "weightStrategy()": "0xd8bb18c2"
+  }
+}

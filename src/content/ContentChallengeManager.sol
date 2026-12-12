@@ -71,6 +71,7 @@ contract ContentChallengeManager is ReentrancyGuard {
     IStakeRegistry public immutable stakeRegistry;
     IOptimisticArbitrator public arbitrator;
     address public owner;
+    address public pendingOwner;
     address public treasury;
     uint256 public sideFundingTarget;
     uint64 public responseDuration;
@@ -84,8 +85,10 @@ contract ContentChallengeManager is ReentrancyGuard {
     mapping(uint256 challengeId => Settlement) public settlements;
     mapping(uint256 challengeId => mapping(Side side => uint256)) private _claimedTotals;
     mapping(uint256 challengeId => mapping(Side side => mapping(address contributor => bool))) public claimed;
-    mapping(uint256 localDisputeId => uint256 challengeId) public challengeByLocalDispute;
+    mapping(uint256 challengeId => IOptimisticArbitrator) public challengeArbitrator;
+    mapping(address => mapping(uint256 localDisputeId => uint256 challengeId)) public challengeByLocalDispute;
 
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
     event ConfigChanged(
         address indexed arbitrator, address indexed treasury, uint256 sideFundingTarget, uint64 responseDuration
@@ -146,9 +149,16 @@ contract ContentChallengeManager is ReentrancyGuard {
     }
 
     function transferOwnership(address newOwner) external onlyOwner {
-        if (newOwner == address(0)) revert ZeroAddress();
-        emit OwnerChanged(owner, newOwner);
-        owner = newOwner;
+        if (newOwner.code.length == 0) revert InvalidStatus();
+        pendingOwner = newOwner;
+        emit OwnershipTransferStarted(owner, newOwner);
+    }
+
+    function acceptOwnership() external {
+        if (msg.sender != pendingOwner) revert InvalidStatus();
+        emit OwnerChanged(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
     }
 
     function setConfig(
@@ -215,15 +225,16 @@ contract ContentChallengeManager is ReentrancyGuard {
         if (block.timestamp > settlement.disputeDeadline) revert ResponseWindowClosed();
         if (c.restoreFunded < c.removeFunded) revert RestoreNotFunded();
 
-        uint256 cost = arbitrator.arbitrationCost();
+        IOptimisticArbitrator caseArbitrator = challengeArbitrator[challengeId];
+        uint256 cost = caseArbitrator.arbitrationCost();
         settlement.removeFee = cost / 2;
         settlement.restoreFee = cost - settlement.removeFee;
         if (settlement.restoreFee > c.restoreFunded) revert InvalidArbitrationCost();
         c.status = Status.Disputed;
-        if (cost > 0) stakeRegistry.stakeToken().safeTransfer(address(arbitrator), cost);
-        localDisputeId = arbitrator.createDispute(2, bytes(evidenceURI));
+        if (cost > 0) stakeRegistry.stakeToken().safeTransfer(address(caseArbitrator), cost);
+        localDisputeId = caseArbitrator.createDispute(2, bytes(evidenceURI));
         c.localDisputeId = localDisputeId;
-        challengeByLocalDispute[localDisputeId] = challengeId;
+        challengeByLocalDispute[address(caseArbitrator)][localDisputeId] = challengeId;
         emit ContentChallengeDisputed(challengeId, localDisputeId, cost, evidenceURI);
     }
 
@@ -245,7 +256,7 @@ contract ContentChallengeManager is ReentrancyGuard {
     function executeRuling(uint256 challengeId) external nonReentrant {
         Challenge storage c = _challenge(challengeId);
         if (c.status != Status.Disputed) revert InvalidStatus();
-        (bool ruled, uint256 ruling) = arbitrator.getRuling(c.localDisputeId);
+        (bool ruled, uint256 ruling) = challengeArbitrator[challengeId].getRuling(c.localDisputeId);
         if (!ruled) revert DisputeNotRuled();
         c.ruling = ruling;
         c.status = Status.Settled;
@@ -313,6 +324,7 @@ contract ContentChallengeManager is ReentrancyGuard {
         c.responseDeadline = deadline;
         c.status = Status.ResponseFunding;
         c.removeFunded = sideFundingTarget;
+        challengeArbitrator[challengeId] = arbitrator;
         settlements[challengeId].disputeDeadline = deadline + responseDuration;
 
         _addContribution(challengeId, Side.Remove, challenger, sideFundingTarget);

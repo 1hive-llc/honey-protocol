@@ -118,6 +118,7 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     bool public arbitrableWhitelistEnabled; // Whether the arbitrable whitelist is enabled.
     IERC721 public jurorNft; // Eligible jurors NFT.
     IRatesConverter public ratesConverter; // Contract to convert ETH value to fee tokens.
+    address public pendingOwner;
 
     // ************************************* //
     // *              Events               * //
@@ -441,8 +442,20 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     /// @notice Changes the `owner` storage variable.
     /// @param _owner The new value for the `owner` storage variable.
     function changeOwner(address payable _owner) external onlyByOwner {
-        owner = _owner;
+        require(_owner.code.length > 0, OwnerOnly());
+        pendingOwner = _owner;
+        emit OwnershipTransferStarted(owner, _owner);
     }
+
+    function acceptOwnership() external {
+        require(msg.sender == pendingOwner, OwnerOnly());
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = payable(msg.sender);
+        delete pendingOwner;
+    }
+
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
     /// @notice Changes the `guardian` storage variable.
     /// @param _guardian The new value for the `guardian` storage variable.

@@ -76,7 +76,7 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
     }
 
     function transferOwnership(address newOwner) external onlyOwner {
-        if (newOwner == address(0)) revert ZeroAddress();
+        if (newOwner.code.length == 0) revert NotOwner();
         pendingOwner = newOwner;
         emit OwnershipTransferStarted(owner, newOwner);
     }

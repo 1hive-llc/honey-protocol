@@ -65,6 +65,7 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     mapping(uint96 court => mapping(address identity => SortitionTrees.Tree)) internal identityStakeTrees;
     mapping(address wallet => address identity) public stakeIdentityOfWallet;
     bool public stakingStarted;
+    address public pendingOwner;
 
     // ************************************* //
     // *              Events               * //
@@ -173,8 +174,20 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     /// @notice Changes the owner of the contract.
     /// @param _owner The new owner.
     function changeOwner(address _owner) external onlyByOwner {
-        owner = _owner;
+        require(_owner.code.length > 0, OwnerOnly());
+        pendingOwner = _owner;
+        emit OwnershipTransferStarted(owner, _owner);
     }
+
+    function acceptOwnership() external {
+        require(msg.sender == pendingOwner, OwnerOnly());
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
+    }
+
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
     /// @notice Changes the `minStakingTime` storage variable.
     /// @param _minStakingTime The new value for the `minStakingTime` storage variable.

@@ -67,6 +67,8 @@ contract OptimisticExecutor {
         IERC20 bondToken;
         IOptimisticArbitrator arbitrator;
         uint256 submitterBond;
+        uint256 challengerBond;
+        uint64 responseDuration;
         uint64 executionWindow;
         uint64 submittedAt;
         uint64 executableAfter;
@@ -87,6 +89,7 @@ contract OptimisticExecutor {
     }
 
     address public owner;
+    address public pendingOwner;
     uint256 public constant MAX_BATCH_SIZE = 25;
     uint256 private constant NOT_ENTERED = 1;
     uint256 private constant ENTERED = 2;
@@ -102,6 +105,7 @@ contract OptimisticExecutor {
     mapping(uint256 actionId => bool requested) public disputeRequested;
     mapping(bytes32 disputeKey => uint256 actionId) public actionByDispute;
 
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
     event AgreementCreated(uint256 indexed agreementId, string metadataURI);
     event AgreementUpdated(uint256 indexed agreementId, string metadataURI, bool enabled);
@@ -150,9 +154,16 @@ contract OptimisticExecutor {
     receive() external payable {}
 
     function transferOwnership(address newOwner) external onlyOwner {
-        if (newOwner == address(0)) revert ZeroAddress();
-        emit OwnerChanged(owner, newOwner);
-        owner = newOwner;
+        if (newOwner.code.length == 0) revert NotOwner();
+        pendingOwner = newOwner;
+        emit OwnershipTransferStarted(owner, newOwner);
+    }
+
+    function acceptOwnership() external {
+        if (msg.sender != pendingOwner) revert NotOwner();
+        emit OwnerChanged(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
     }
 
     function createAgreement(
@@ -233,6 +244,8 @@ contract OptimisticExecutor {
         action.bondToken = agreement.bondToken;
         action.arbitrator = agreement.arbitrator;
         action.submitterBond = agreement.submitterBond;
+        action.challengerBond = agreement.challengerBond;
+        action.responseDuration = agreement.responseDuration;
         action.executionWindow = agreement.executionWindow;
         action.submittedAt = uint64(block.timestamp);
         action.executableAfter = uint64(block.timestamp) + agreement.challengeDuration;
@@ -276,8 +289,7 @@ contract OptimisticExecutor {
         if (block.timestamp >= action.executableAfter) revert ChallengeWindowClosed();
         if (settlementOffer > action.submitterBond) revert SettlementTooHigh();
 
-        Agreement storage agreement = agreements[action.agreementId];
-        uint256 challengerBond = agreement.challengerBond;
+        uint256 challengerBond = action.challengerBond;
 
         challengeId = nextChallengeId++;
         challenges[challengeId] = Challenge({
@@ -285,7 +297,7 @@ contract OptimisticExecutor {
             challenger: msg.sender,
             challengerBond: challengerBond,
             settlementOffer: settlementOffer,
-            responseDeadline: uint64(block.timestamp) + agreement.responseDuration,
+            responseDeadline: uint64(block.timestamp) + action.responseDuration,
             evidenceURI: evidenceURI,
             exists: true
         });

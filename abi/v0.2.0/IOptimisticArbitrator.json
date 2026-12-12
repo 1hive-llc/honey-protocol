@@ -1,0 +1,94 @@
+{
+  "abi": [
+    {
+      "type": "function",
+      "name": "arbitrationCost",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "createDispute",
+      "inputs": [
+        {
+          "name": "possibleRulings",
+          "type": "uint8",
+          "internalType": "uint8"
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "getRuling",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ruled",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "ruling",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "submitEvidence",
+      "inputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "submitter",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "evidence",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    }
+  ],
+  "selectors": {
+    "arbitrationCost()": "0x697b05a2",
+    "createDispute(uint8,bytes)": "0xe709d538",
+    "getRuling(uint256)": "0x4489bf15",
+    "submitEvidence(uint256,address,bytes)": "0x7cb57c64"
+  }
+}

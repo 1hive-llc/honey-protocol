@@ -1,0 +1,35 @@
+{
+  "abi": [
+    {
+      "type": "function",
+      "name": "receiveApproval",
+      "inputs": [
+        {
+          "name": "from",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "token",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "internalType": "bytes"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    }
+  ],
+  "selectors": {
+    "receiveApproval(address,uint256,address,bytes)": "0x8f4ffcb1"
+  }
+}

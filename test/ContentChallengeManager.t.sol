@@ -333,6 +333,32 @@ contract ContentChallengeManagerTest is Test {
         manager.claimContribution(challengeId, ContentChallengeManager.Side.Restore, supporterA);
     }
 
+    function testOpenChallengeKeepsFundingTargetAndDeadline() public {
+        uint256 challengeId = _open();
+        vm.prank(owner);
+        manager.setConfig(arbitrator, treasury, 2 * TARGET, 1 days);
+        _fundRestoreFull(challengeId);
+        vm.warp(block.timestamp + RESPONSE_DURATION + 1);
+        uint256 disputeId = manager.createDispute(challengeId, "ipfs://dispute");
+        assertEq(disputeId, 0);
+    }
+
+    function testOpenChallengeKeepsItsOriginalArbitrator() public {
+        uint256 challengeId = _open();
+        ContentArbitratorMock nextArbitrator = new ContentArbitratorMock(COST);
+        vm.prank(owner);
+        manager.setConfig(nextArbitrator, treasury, TARGET, RESPONSE_DURATION);
+        _fundRestoreFull(challengeId);
+        manager.createDispute(challengeId, "ipfs://dispute");
+        assertEq(token.balanceOf(address(arbitrator)), COST);
+        assertEq(token.balanceOf(address(nextArbitrator)), 0);
+
+        arbitrator.rule(0, 2);
+        manager.executeRuling(challengeId);
+        _claimAll(challengeId);
+        assertEq(token.balanceOf(supporterA) + token.balanceOf(supporterB), 180 ether);
+    }
+
     function _claimAll(uint256 challengeId) internal {
         manager.claimContribution(challengeId, ContentChallengeManager.Side.Remove, challenger);
         manager.claimContribution(challengeId, ContentChallengeManager.Side.Restore, supporterA);

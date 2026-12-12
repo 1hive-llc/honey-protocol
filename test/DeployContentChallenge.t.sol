@@ -27,8 +27,8 @@ contract DeployContentChallengeTest is Test {
 
     address private deployer;
     address private registryOwner;
-    address private managerOwner = makeAddr("manager owner");
-    address private arbitratorOwner = makeAddr("arbitrator owner");
+    address private managerOwner;
+    address private arbitratorOwner;
     address private treasury = makeAddr("treasury");
     uint256 private constant FUNDING_TARGET = 25 ether;
     uint64 private constant RESPONSE_DURATION = 30 hours;
@@ -37,6 +37,8 @@ contract DeployContentChallengeTest is Test {
     function setUp() public {
         deployer = makeAddr("synthetic deployer");
         registryOwner = address(new DeploymentOwnerFixture());
+        managerOwner = address(new DeploymentOwnerFixture());
+        arbitratorOwner = address(new DeploymentOwnerFixture());
         token = new MockMiniMeHoney("Synthetic Honey", "HNY");
         core = new KlerosCore();
         canonicalRegistry = new StakeRegistry(token, registryOwner);
@@ -80,6 +82,10 @@ contract DeployContentChallengeTest is Test {
         vm.prank(registryOwner);
         registry.acceptOwnership();
         assertEq(registry.owner(), registryOwner);
+        vm.prank(arbitratorOwner);
+        arbitrator.acceptOwnership();
+        vm.prank(managerOwner);
+        manager.acceptOwnership();
         assertEq(arbitrator.owner(), arbitratorOwner);
         assertEq(address(arbitrator.klerosCore()), address(core));
         assertEq(address(arbitrator.feeToken()), address(token));
@@ -99,6 +105,8 @@ contract DeployContentChallengeTest is Test {
 
         (ContentChallengeManager manager, HoneyApproveAndCallAdapter adapter) = canonicalScript.run();
 
+        vm.prank(managerOwner);
+        manager.acceptOwnership();
         vm.startPrank(registryOwner);
         canonicalRegistry.setDepositor(address(adapter), true);
         canonicalRegistry.setManager(StakeContext.CONTENT_CHALLENGE, address(manager));

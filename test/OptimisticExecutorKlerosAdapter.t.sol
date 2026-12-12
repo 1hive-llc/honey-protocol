@@ -112,7 +112,27 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
         assertEq(target.value(), 0);
     }
 
+    function testScheduledActionKeepsOriginalChallengeBondAndResponseWindow() public {
+        uint256 actionId = _scheduleAction();
+        vm.prank(owner);
+        executor.setAgreement(1, bondToken, adapter, actionBond, 2 * actionBond, 1 days, 2 days, 3 days, "new", true);
+        uint256 challengedAt = block.timestamp;
+        vm.prank(challenger);
+        uint256 challengeId = executor.challengeAction(actionId, 0, "ipfs://challenge");
+        (,, uint256 bond,, uint64 deadline,,) = executor.challenges(challengeId);
+        assertEq(bond, actionBond);
+        assertEq(deadline, challengedAt + 1 days);
+    }
+
     function _scheduleChallengeAndDispute() internal returns (uint256 actionId) {
+        actionId = _scheduleAction();
+        vm.prank(challenger);
+        executor.challengeAction(actionId, 0, "ipfs://challenge");
+        vm.prank(submitter);
+        executor.disputeAction(actionId, "ipfs://defense");
+    }
+
+    function _scheduleAction() internal returns (uint256 actionId) {
         address[] memory targets = new address[](1);
         targets[0] = address(target);
         uint256[] memory values = new uint256[](1);
@@ -121,10 +141,6 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
 
         vm.prank(submitter);
         actionId = executor.scheduleAction(1, targets, values, calldatas, "ipfs://action");
-        vm.prank(challenger);
-        executor.challengeAction(actionId, 0, "ipfs://challenge");
-        vm.prank(submitter);
-        executor.disputeAction(actionId, "ipfs://defense");
     }
 
     function _drawVoteAndExecuteKlerosRuling(uint256 klerosDisputeId, uint256 ruling) internal {

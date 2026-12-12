@@ -11,10 +11,12 @@ contract IdentityRegistry is IIdentityRegistry {
     error AccountAlreadyLinked();
 
     address public owner;
+    address public pendingOwner;
 
     mapping(address account => address identity) private identityOfAccount;
     mapping(address identity => IdentityStatus status) private identityStatus;
 
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
     event IdentityVerified(address indexed identity);
     event AccountLinked(address indexed account, address indexed identity);
@@ -31,9 +33,16 @@ contract IdentityRegistry is IIdentityRegistry {
     }
 
     function transferOwnership(address newOwner) external onlyOwner {
-        if (newOwner == address(0)) revert ZeroAccount();
-        emit OwnerChanged(owner, newOwner);
-        owner = newOwner;
+        if (newOwner.code.length == 0) revert NotOwner();
+        pendingOwner = newOwner;
+        emit OwnershipTransferStarted(owner, newOwner);
+    }
+
+    function acceptOwnership() external {
+        if (msg.sender != pendingOwner) revert NotOwner();
+        emit OwnerChanged(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
     }
 
     function verifyIdentity(address identity, address[] calldata accounts) external onlyOwner {

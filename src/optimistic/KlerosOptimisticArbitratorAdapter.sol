@@ -36,6 +36,7 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
 
     event RequesterSet(address indexed requester, bool allowed);
     event FeePotFunded(address indexed funder, address indexed token, uint256 amount);
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
     event ExtraDataChanged(bytes automationCourtExtraData);
     event FeeTokenChanged(IERC20 indexed feeToken);
@@ -49,10 +50,11 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
     event EvidenceSubmitted(uint256 indexed disputeId, address indexed submitter, bytes evidence);
 
     address public owner;
+    address public pendingOwner;
     IKlerosCoreForOptimisticAdapter public immutable klerosCore;
-    IERC20 public feeToken;
+    IERC20 public immutable feeToken;
     bytes public automationCourtExtraData;
-    uint64 public openRulingFinalityDelay;
+    uint64 public immutable openRulingFinalityDelay;
     uint256 public nextLocalDisputeId;
 
     mapping(address requester => bool allowed) public disputeRequesters;
@@ -88,25 +90,16 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
     }
 
     function transferOwnership(address newOwner) external onlyOwner {
-        if (newOwner == address(0)) revert ZeroAddress();
-        emit OwnerChanged(owner, newOwner);
-        owner = newOwner;
+        if (newOwner.code.length == 0) revert OwnerOnly();
+        pendingOwner = newOwner;
+        emit OwnershipTransferStarted(owner, newOwner);
     }
 
-    function setFeeToken(IERC20 newFeeToken) external onlyOwner {
-        if (address(newFeeToken) == address(0)) revert ZeroAddress();
-        feeToken = newFeeToken;
-        emit FeeTokenChanged(newFeeToken);
-    }
-
-    function setAutomationCourtExtraData(bytes calldata newExtraData) external onlyOwner {
-        automationCourtExtraData = newExtraData;
-        emit ExtraDataChanged(newExtraData);
-    }
-
-    function setOpenRulingFinalityDelay(uint64 finalityDelay) external onlyOwner {
-        openRulingFinalityDelay = finalityDelay;
-        emit FinalityDelayChanged(finalityDelay);
+    function acceptOwnership() external {
+        if (msg.sender != pendingOwner) revert OwnerOnly();
+        emit OwnerChanged(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
     }
 
     function withdrawFeeToken(address recipient, uint256 amount) external onlyOwner {
@@ -173,6 +166,7 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
         uint256 localDisputeId = localDisputeByKlerosDispute[klerosDisputeId];
         if (localDisputeId >= nextLocalDisputeId) revert DisputeNotFound();
         DisputeLink storage link = disputes[localDisputeId];
+        if (link.klerosDisputeId != klerosDisputeId || link.openRuled) revert DisputeNotFound();
         link.openRuled = true;
         link.openRuling = ruling;
         link.openRuledAt = uint64(block.timestamp);
