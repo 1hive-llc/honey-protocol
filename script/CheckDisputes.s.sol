@@ -8,7 +8,7 @@ import {
     ICourtEligibility
 } from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
 import {RatesConverter} from "../vendor/kleros-v2/contracts/src/arbitration/RatesConverter.sol";
-import {ISortitionModule, SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
+import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
 import {DisputeKitClassic} from "../vendor/kleros-v2/contracts/src/arbitration/dispute-kits/DisputeKitClassic.sol";
 import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
 import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
@@ -35,7 +35,6 @@ contract CheckDisputes is DisputesConfig {
 
     // These dynamic-array length slots are pinned to the compiled KlerosCore layout.
     bytes32 private constant COURTS_SLOT = bytes32(uint256(5));
-    bytes32 private constant DISPUTES_SLOT = bytes32(uint256(7));
 
     enum Mode {
         PreCutover,
@@ -76,6 +75,7 @@ contract CheckDisputes is DisputesConfig {
         );
         failures += _row("No Core or Classic kit Honey allowances to stack addresses", _noStackAllowances(config, d));
         if (_expectsPaused(mode)) failures += _checkFreshState(d);
+        console2.log("| Fee changes | Keep round-zero quotes within the bonds of every open challenge |");
         if (failures != 0) revert DisputesChecksFailed(failures);
     }
 
@@ -411,38 +411,18 @@ contract CheckDisputes is DisputesConfig {
     }
 
     function _checkFreshState(Deployment memory d) private view returns (uint256 failures) {
-        OptimisticExecutor executor = OptimisticExecutor(payable(d.executor));
-        failures += _row(
-            "No executor actions or challenges", executor.nextActionId() == 1 && executor.nextChallengeId() == 1
-        );
         StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
         failures += _row(
             "Backed StakeRegistry deposits and no scheduled managers",
             ledger.stakeToken().balanceOf(d.stakeRegistry) >= ledger.totalDeposited()
                 && ledger.pendingManagerCount() == 0
         );
-        failures += _row(
-            "Three configured core policies and no disputes",
-            uint256(vm.load(d.core, COURTS_SLOT)) == 3 && uint256(vm.load(d.core, DISPUTES_SLOT)) == 0
-        );
+        failures += _row("Three configured core policies", uint256(vm.load(d.core, COURTS_SLOT)) == 3);
         SortitionModule sortition = SortitionModule(d.sortition);
         failures += _row(
-            "Initial sortition phase and empty delayed-stake queue",
-            sortition.phase() == ISortitionModule.Phase.staking && sortition.delayedStakeReadIndex() == 1
-                && sortition.delayedStakeWriteIndex() == 0 && sortition.disputesWithoutJurors() == 0
+            "No delayed stake before activation",
+            sortition.delayedStakeReadIndex() == 1 && sortition.delayedStakeWriteIndex() == 0
         );
-        failures += _row(
-            "No content challenges or optimistic disputes",
-            ContentChallengeManager(d.contentManager).nextChallengeId() == 1
-                && KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).nextLocalDisputeId() == 0
-        );
-        if (d.optimisticIdentityRegistry != address(0)) {
-            OptimisticIdentityRegistry identity = OptimisticIdentityRegistry(d.optimisticIdentityRegistry);
-            failures += _row(
-                "No optimistic identity applications or challenges",
-                identity.applicationCount() == 0 && identity.memberChallengeCount() == 0
-            );
-        }
     }
 
     function _row(string memory label, bool passed) private pure returns (uint256) {

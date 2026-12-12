@@ -30,9 +30,9 @@ test('attests and checks actual deployments through the staged handover', { time
   config.wrappedNative = config.honey;
   node.send(operator, [config.honey, 'enableTransfers(bool)', 'true']);
   node.send(operator, [config.honey, 'mint(address,uint256)', keeper, oneHoney]);
-  node.send(operator, [config.honey, 'mint(address,uint256)', member, oneHoney]);
+  node.send(operator, [config.honey, 'mint(address,uint256)', member, '100000000000000000000']);
   const policy = { keepers: [keeper], minimumKeepers: 1, minimumStake: oneHoney };
-  const { addresses: d, scan, check, configFile, addressesFile, policyFile, broadcast } =
+  const { addresses: d, scan, check, configFile, addressesFile, policyFile, expected, rederived, preDeployBlock, broadcast } =
     await deployStack(node, directory, config, policy);
   const ownerCall = (target, data, sender = operator) => node.send(sender, [config.dao, 'execute(address,bytes)', target, data]);
   const snapshot = async (run) => {
@@ -47,10 +47,14 @@ test('attests and checks actual deployments through the staged handover', { time
     const report = await scan();
     assert.equal(report.passed, true);
     assert.match(report.outputHash, /^0x[0-9a-f]{64}$/);
-    await assert.rejects(attest({
-      rpc: node.transport, config, addresses: d, policy, expected: structuredClone(broadcast),
-      broadcast, throughBlock: report.blockNumber,
-    }), /Independent Forge dry-run required/);
+    const input = { rpc: node.transport, config, addresses: d, policy, rederived, preDeployBlock,
+      broadcast, throughBlock: report.blockNumber };
+    const changedInput = structuredClone(expected);
+    changedInput.transactions[0].transaction.input = '0x00';
+    await assert.rejects(attest({ ...input, expected: changedInput }), /Review manifest differs from the simulated deployment/);
+    const changedAddress = structuredClone(expected);
+    changedAddress.transactions[0].contractAddress = member;
+    await assert.rejects(attest({ ...input, expected: changedAddress }), /different CREATE address/);
     await assert.rejects(scan(Number(BigInt(await node.call('eth_blockNumber'))) + 1), /pinned finalized block/);
   });
 
@@ -59,8 +63,8 @@ test('attests and checks actual deployments through the staged handover', { time
     const legacyFile = resolve(directory, 'legacy.json');
     const reportFile = resolve(directory, 'attestation.json');
     writeJson(legacyFile, { acl: config.dao, convictionVoting: config.dao, decisionVoting: config.dao, kernel: config.dao });
-    const build = () => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
-      ['--fork-block-number', String(report.blockNumber + 1)], {
+    const build = (block = report.blockNumber) => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+      ['--fork-block-number', String(block)], {
         DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
         CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_ATTESTATION: reportFile, CUTOVER_PHASE: 'handover',
       });
@@ -69,12 +73,45 @@ test('attests and checks actual deployments through the staged handover', { time
     writeJson(reportFile, report);
     // This deployment uses the local DAO fixture. A correct checksum reaches the Gnosis-only check.
     assert.throws(build, /Gnosis DAO and guardian/);
+    assert.throws(() => build(report.blockNumber + 1), /Attestation must cover the pinned build block/);
+    const laterBlock = await node.call('eth_getBlockByNumber', '0x' + (report.blockNumber + 1).toString(16), false);
+    const restamped = { ...report, blockHash: laterBlock.hash };
+    restamped.outputHash = cast(['keccak', cast(['abi-encode', 'record(bytes32,uint256,bytes32,bool)',
+      restamped.blockHash, String(restamped.blockNumber), restamped.context, 'true'])]);
+    writeJson(reportFile, restamped);
+    assert.throws(build, /Attestation block hash differs from the pinned block/);
   });
 
   await t.test('unrelated incoming Honey, delegation and callback deposits are permitted', async () => {
     node.send(member, [config.honey, 'transfer(address,uint256)', d.core, '1']);
     node.send(member, [d.delegationRegistry, 'setDelegate(address,bool)', actor('Local delegate'), 'true']);
     node.send(member, [config.honey, 'approveAndCall(address,uint256,bytes)', d.approveAndCallAdapter, '2', '0x']);
+    assert.equal((await scan()).passed, true);
+  });
+
+  await t.test('member actions and content challenges are compatible with a paused deployment', async () => {
+    const executorBond = String(config.executor.submitterBond);
+    node.send(member, [config.honey, 'approve(address,uint256)', d.executor, executorBond]);
+    node.send(member, [d.executor, 'scheduleAction(uint256,address[],uint256[],bytes[],string)', '1',
+      '[' + config.honey + ']', '[0]', '[' + calldata('balanceOf(address)', member) + ']', 'Read Honey balance']);
+    const context = cast(['keccak', 'honey-v2.stake-context.content-challenge']);
+    const lock = String(config.content.sideFundingTarget);
+    node.send(member, [d.stakeRegistry, 'approveManager(bytes32,address,uint256)', context, d.contentManager, lock]);
+    const files = [cast(['keccak', 'Local discussion']), cast(['keccak', 'Moderation request'])];
+    const payload = cast(['abi-encode', 'payload((bytes32,bytes32,address,uint256,string))',
+      '(' + [...files, keeper, lock, 'Local context'].join(',') + ')']);
+    const intent = cast(['abi-encode', 'intent(uint8,bytes)', '1', payload]);
+    node.send(member, [config.honey, 'approveAndCall(address,uint256,bytes)', d.approveAndCallAdapter, lock, intent]);
+    assert.match(check('pre-handover'), /Core staking paused before cutover \| PASS/);
+    assert.equal((await scan()).passed, true);
+
+    node.send(member, [d.executor, 'cancel(uint256)', '1']);
+    node.send(operator, [config.honey, 'mint(address,uint256)', operator, lock]);
+    node.send(operator, [config.honey, 'approve(address,uint256)', d.stakeRegistry, lock]);
+    node.send(operator, [d.stakeRegistry, 'deposit(uint256)', lock]);
+    node.send(operator, [d.stakeRegistry, 'approveManager(bytes32,address,uint256)', context, d.contentManager, lock]);
+    node.send(operator, [d.contentManager, 'fundRestore(uint256,uint256,string)', '1', lock, 'Response']);
+    node.send(operator, [d.contentManager, 'createDispute(uint256,string)', '1', 'Evidence']);
     assert.equal((await scan()).passed, true);
   });
 

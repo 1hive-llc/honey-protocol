@@ -69,7 +69,7 @@ contract BuildDisputesCutover is DisputesConfig {
 
     error CutoverCheckFailed(string check);
 
-    function run() external view returns (bytes memory script) {
+    function run() external returns (bytes memory script) {
         Config memory config = readConfig(vm.envString("DISPUTES_CONFIG"));
         Deployment memory deployment =
             abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
@@ -110,7 +110,7 @@ contract BuildDisputesCutover is DisputesConfig {
         Phase phase,
         DisputesReadiness.Policy memory policy,
         Attestation memory attestation
-    ) public view returns (bytes memory script, Action[] memory actions) {
+    ) public returns (bytes memory script, Action[] memory actions) {
         _checkAttestation(config, d, policy, attestation);
         _checkLegacy(config, legacy);
         _checkNew(config, d, phase);
@@ -202,7 +202,11 @@ contract BuildDisputesCutover is DisputesConfig {
         Deployment memory d,
         DisputesReadiness.Policy memory policy,
         Attestation memory attestation
-    ) private view {
+    ) private {
+        uint256 pinnedBlock = vm.getBlockNumber();
+        if (attestation.blockNumber != pinnedBlock) {
+            revert CutoverCheckFailed("Attestation must cover the pinned build block");
+        }
         if (
             !attestation.passed || attestation.context != attestationContext(c, d, policy)
                 || attestation.outputHash
@@ -210,12 +214,20 @@ contract BuildDisputesCutover is DisputesConfig {
                         abi.encode(
                             attestation.blockHash, attestation.blockNumber, attestation.context, attestation.passed
                         )
-                    ) || attestation.blockHash == bytes32(0) || attestation.blockNumber + 1 != block.number
-                || blockhash(attestation.blockNumber) != attestation.blockHash
+                    ) || attestation.blockHash == bytes32(0)
                 || vm.getNonce(c.deployer) != expectedDeployNonce(c.identity.useOptimisticIdentityRegistry)
                 || d.readinessGuard.codehash != keccak256(type(DisputesReadiness).runtimeCode)
         ) {
             revert CutoverCheckFailed("Missing or mismatched deployment attestation");
+        }
+        // Foundry encodes RPC objects as ABI values. Compare the complete block
+        // returned by the pinned height with the same block looked up by hash.
+        bytes memory atHeight =
+            vm.rpc("eth_getBlockByNumber", string.concat('["', _rpcQuantity(pinnedBlock), '",false]'));
+        bytes memory atHash =
+            vm.rpc("eth_getBlockByHash", string.concat('["', vm.toString(attestation.blockHash), '",false]'));
+        if (atHeight.length == 0 || keccak256(atHeight) != keccak256(atHash)) {
+            revert CutoverCheckFailed("Attestation block hash differs from the pinned block");
         }
         if (policy.minimumKeepers == 0 || policy.minimumKeepers > policy.keepers.length || policy.minimumStake == 0) {
             revert CutoverCheckFailed("Incomplete readiness policy");
@@ -226,6 +238,20 @@ contract BuildDisputesCutover is DisputesConfig {
                 if (policy.keepers[i] == policy.keepers[j]) revert CutoverCheckFailed("Duplicate Keeper address");
             }
         }
+    }
+
+    // JSON-RPC quantities use hexadecimal digits without leading zeros.
+    function _rpcQuantity(uint256 value) private pure returns (string memory) {
+        bytes memory encoded = bytes(vm.toString(bytes32(value)));
+        uint256 start = 2;
+        while (start + 1 < encoded.length && encoded[start] == "0") ++start;
+        bytes memory result = new bytes(encoded.length - start + 2);
+        result[0] = "0";
+        result[1] = "x";
+        for (uint256 i = start; i < encoded.length; ++i) {
+            result[i - start + 2] = encoded[i];
+        }
+        return string(result);
     }
 
     function _accept(address target, Config memory config, string memory description)

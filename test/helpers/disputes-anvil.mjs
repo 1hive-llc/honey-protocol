@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { attest, expectedCreations, rpcReader } from '../../script/cutover/attest-deployment.mjs';
+import { attest, expectedCreations, rederiveDeployment, rpcReader } from '../../script/cutover/attest-deployment.mjs';
 
 export const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export const writeJson = (path, value) => writeFileSync(path,
@@ -39,7 +39,7 @@ export function anvil(endpoint, directory) {
     if (receipt.status !== '0x1' || !receipt.contractAddress) throw new Error('Fixture deployment failed');
     return receipt.contractAddress;
   };
-  return { call, send, read, forge, unlock, create, transport };
+  return { endpoint, call, send, read, forge, unlock, create, transport };
 }
 
 export async function deployStack(node, directory, config, policy) {
@@ -51,7 +51,8 @@ export async function deployStack(node, directory, config, policy) {
   const vars = { DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile };
   await node.unlock(config.deployer);
   const prefix = resolve(directory, 'broadcast', 'DeployDisputes.s.sol', String(config.chainId));
-  node.forge(deployScript, ['--sender', config.deployer], vars);
+  const preDeployBlock = Number(BigInt(await node.call('eth_blockNumber')));
+  node.forge(deployScript, ['--sender', config.deployer, '--fork-block-number', String(preDeployBlock)], vars);
   const expectedFile = prefix + '/dry-run/run-latest.json';
   const expected = readJson(expectedFile);
   const created = expected.transactions.filter((entry) => !entry.transaction.to)
@@ -64,6 +65,7 @@ export async function deployStack(node, directory, config, policy) {
   node.forge(deployScript, ['--sender', config.deployer, '--unlocked', '--broadcast'], vars);
   const broadcastFile = prefix + '/run-latest.json';
   const broadcast = readJson(broadcastFile);
+  const rederived = rederiveDeployment({url: node.endpoint, configFile, config, preDeployBlock});
   const scan = async (height) => {
     let throughBlock = height;
     if (throughBlock === undefined) {
@@ -71,8 +73,8 @@ export async function deployStack(node, directory, config, policy) {
       throughBlock = Number(BigInt(await node.call('eth_blockNumber')));
       await node.call('anvil_mine', '0x3');
     }
-    return attest({ rpc: node.transport, config, addresses, policy, expected, broadcast, throughBlock });
+    return attest({ rpc: node.transport, config, addresses, policy, expected, rederived, preDeployBlock, broadcast, throughBlock });
   };
   const check = (mode) => node.forge('script/CheckDisputes.s.sol:CheckDisputes', [], { ...vars, DISPUTES_CHECK_MODE: mode });
-  return { addresses, expected, broadcast, configFile, addressesFile, policyFile, expectedFile, broadcastFile, scan, check };
+  return { addresses, expected, rederived, preDeployBlock, broadcast, configFile, addressesFile, policyFile, expectedFile, broadcastFile, scan, check };
 }

@@ -29,4 +29,4 @@ const deployment = await deployStack(node, directory, config, {
 });
 const report = await deployment.scan();
 writeJson(resolve(directory, 'attestation.json'), report);
-process.stdout.write(keeper + ' ' + String(report.blockNumber + 1) + '\n');
+process.stdout.write(keeper + ' ' + String(report.blockNumber) + '\n');
