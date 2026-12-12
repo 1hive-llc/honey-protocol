@@ -125,6 +125,15 @@ contract DeployContentChallengeTest is Test {
         layerScript.run();
         vm.setEnv("DEPLOYER", vm.toString(deployer));
 
+        string[3] memory keys = ["AUTOMATION_COURT_ID", "CONTENT_CHALLENGE_JURORS", "DISPUTE_KIT_CLASSIC_ID"];
+        string[3] memory values = ["2", "3", "1"];
+        for (uint256 i; i < keys.length; ++i) {
+            vm.setEnv(keys[i], "0");
+            vm.expectRevert(DeployContentChallengeLayer.ZeroDisputeParameter.selector);
+            layerScript.run();
+            vm.setEnv(keys[i], values[i]);
+        }
+
         vm.setEnv("CONTENT_CHALLENGE_TREASURY", vm.toString(address(0)));
         vm.expectRevert(DeployContentChallengeLayer.ZeroRoleAddress.selector);
         layerScript.run();

@@ -19,6 +19,7 @@ contract DeployContentChallengeLayer is Script {
     error FinalityDelayTooLarge();
     error InvalidResponseDuration();
     error ZeroFundingTarget();
+    error ZeroDisputeParameter();
 
     function run()
         external
@@ -43,11 +44,11 @@ contract DeployContentChallengeLayer is Script {
         IKlerosCoreForOptimisticAdapter core = IKlerosCoreForOptimisticAdapter(vm.envAddress("KLEROS_CORE"));
         if (address(token).code.length == 0 || address(core).code.length == 0) revert MissingTokenOrCoreContract();
 
-        bytes memory extraData = abi.encodePacked(
-            vm.envUint("AUTOMATION_COURT_ID"),
-            vm.envUint("CONTENT_CHALLENGE_JURORS"),
-            vm.envUint("DISPUTE_KIT_CLASSIC_ID")
-        );
+        uint256 disputePolicy = vm.envUint("AUTOMATION_COURT_ID");
+        uint256 keepers = vm.envUint("CONTENT_CHALLENGE_JURORS");
+        uint256 kit = vm.envUint("DISPUTE_KIT_CLASSIC_ID");
+        if (disputePolicy == 0 || keepers == 0 || kit == 0) revert ZeroDisputeParameter();
+        bytes memory extraData = abi.encode(disputePolicy, keepers, kit);
         uint256 finalityDelay = vm.envUint("CONTENT_CHALLENGE_FINALITY_DELAY");
         uint256 responseDuration = vm.envUint("CONTENT_CHALLENGE_RESPONSE_DURATION");
         uint256 fundingTarget = vm.envUint("CONTENT_CHALLENGE_SIDE_FUNDING_TARGET");
