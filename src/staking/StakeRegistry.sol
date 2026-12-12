@@ -40,6 +40,7 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
     uint256 public totalDeposited;
     bool public depositsStarted;
     uint256 public managerContextCount;
+    uint256 public pendingManagerCount;
     uint256 public depositorCount;
 
     mapping(bytes32 context => address manager) public contextManager;
@@ -92,6 +93,7 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
             _setManager(context, manager);
         } else {
             uint64 availableAt = uint64(block.timestamp) + MANAGER_CHANGE_DELAY;
+            if (pendingManager[context].availableAt == 0) ++pendingManagerCount;
             pendingManager[context] = ManagerChange(manager, availableAt);
             emit ManagerChangeScheduled(context, manager, availableAt);
         }
@@ -101,6 +103,7 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
         ManagerChange memory change = pendingManager[context];
         if (change.availableAt == 0 || block.timestamp < change.availableAt) revert ManagerChangeNotReady();
         delete pendingManager[context];
+        --pendingManagerCount;
         if (change.manager != address(0) && change.manager.code.length == 0) revert InvalidManager();
         _setManager(context, change.manager);
     }

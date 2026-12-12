@@ -157,6 +157,26 @@ abstract contract DisputesConfig is Script {
                 || config.identity.responseBond == 0 || config.content.sideFundingTarget == 0
                 || config.content.responseDuration == 0 || config.content.treasury == address(0)
         ) revert InvalidConfig("bonds/content");
+        uint256 quote =
+            (config.automation.feePerKeeper * core.automationKeepers * 10 ** core.feeRateDecimals) / core.feeRate;
+        if (!_feeWithinBonds(config, quote)) revert InvalidConfig("round-zero fee exceeds bond");
+    }
+
+    // Fresh signer, one transaction per CREATE or state-changing setup call.
+    function expectedDeployNonce(bool optimisticIdentityEnabled) public pure returns (uint64) {
+        // Core deployment (8), protocol setup (15), core wiring (8), and ownership nominations (8).
+        // Optional identity deployment adds its CREATE, three context assignments and one requester assignment.
+        return optimisticIdentityEnabled ? 44 : 39;
+    }
+
+    function _feeWithinBonds(Config memory config, uint256 fee) internal pure returns (bool) {
+        if (
+            fee == 0 || fee > config.executor.submitterBond || fee > config.executor.challengerBond
+                || fee > config.content.sideFundingTarget
+        ) return false;
+        if (!config.identity.useOptimisticIdentityRegistry) return true;
+        return fee <= config.identity.applicationBond && fee <= config.identity.challengeBond
+            && fee <= config.identity.responseBond;
     }
 
     function _validatePolicy(DisputesPolicy memory policy) private pure {

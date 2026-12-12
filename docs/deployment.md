@@ -33,7 +33,7 @@ outside the repository. The example addresses and amounts are for local fixtures
 | `honey`, `wrappedNative`, `rng` | Existing token contracts and DAO-owned randomness provider with `owner()`, `consumer()` and `changeConsumer(address)`. |
 | `core` | Initial Keeper counts, Classic kit ID (1), fee rate and its decimal precision, staking and drawing times in seconds, stake caps in Honey base units and the sortition tree branching factor. Keeper counts must survive fee conversion exactly. |
 | `human`, `automation` | Dispute parameters for IDs 1 and 2. Set minimum stake in Honey base units, penalty in basis points (`alpha`), native-denominated fee per Keeper in wei, hidden-vote mode, appeal jump threshold and four period lengths in seconds in evidence, commit, vote, appeal order. |
-| `identity` | Application, challenge and response bonds in Honey base units, challenge/response/exit times in seconds, and which of the two identity registries provides eligibility. |
+| `identity` | Application, challenge and response bonds in Honey base units, challenge/response/exit times in seconds, and which identity registry provides eligibility. The optional optimistic registry is deployed and wired only when selected. |
 | `executor` | Submitter and challenger bonds in Honey base units, challenge, response, execution and ruling finality times in seconds, and the executor policy URI. |
 | `content` | Per-side target in Honey base units and response duration in seconds. The treasury address is a reserved metadata field. |
 | `agreement` | Existing Agreement app, new setting title and hex-encoded content, and optional previous setting ID and arbitrator. Use zero for `previousArbitrator` if there is no prior setting to compare. |
@@ -53,26 +53,37 @@ Set `DISPUTES_CONFIG` to the approved JSON path. The deployer installs the core,
 sortition and Classic kit behind three proxies. Their constructors initialize them,
 and the implementation constructors lock initializers. The script predicts the
 core proxy address from three consecutive deployer nonces to wire the circular
-dependencies. Use a dedicated signer with no concurrent transactions. If the
-broadcast stops partway, inspect the receipts and nonces before resuming.
+dependencies. Use a fresh dedicated signer with nonce zero and no concurrent transactions.
+A deployment has 39 signer transactions with the DAO-managed registry, or 44
+with the optimistic registry enabled. If the broadcast stops partway, inspect
+the receipts and nonces before deciding how to proceed.
 
 The core starts with staking paused and an empty, enabled arbitrable allowlist.
-The script installs the identity weighting strategy, then wires the token, fee
-converter, eligibility, adapters and allowlists. It nominates the DAO as the new
-owner of every owned component it deployed. The deployer retains ownership until
-the DAO accepts it.
+The script installs identity weighting, then wires the token, fee converter,
+eligibility, adapters and allowlists. The identity registry has the DAO as its
+initial owner because it requires no privileged deployment wiring. The deployer
+nominates the DAO for the other eight owned components.
 
-Submit the following calls through the DAO's execution path. Keep staking paused
-until the ownership, randomness and Agreement calls are ready.
-
-1. Call `acceptOwnership()` on the core, sortition, Classic kit, rates converter,
-   StakeRegistry, identity registry, optimistic executor, optimistic adapter and
-   content manager.
-2. Set the randomness provider's consumer to the sortition proxy.
-3. Use the Agreement's authorized setting change to call
+1. Review every transaction and receipt from the deployer address between
+   deployment and DAO acceptance. Confirm the exact deployment nonce and
+   reconcile each target and call with the Forge broadcast. Resolve any
+   discrepancy before the DAO vote.
+2. Simulate the handover vote on a local fork while the Agreement still points
+   to its incumbent arbitrator. Call `acceptOwnership()` on the core, sortition,
+   Classic kit, rates converter, StakeRegistry, optimistic executor, optimistic
+   adapter and content manager. Set the randomness provider's consumer to the
+   sortition proxy. Leave staking paused and run the pre-cutover checker on
+   the simulation.
+3. Execute the approved handover and retire the deployer key from operational
+   use once the DAO has accepted every nomination. Verify that the core and
+   Classic kit have no outstanding Honey allowances to the deployer or stack.
+4. The DAO enrolls the required Keepers and calls `unpause()` on the core. Verify
+   that enough eligible Keepers have staked and can draw, vote and participate
+   in appeals before redirecting Agreement traffic.
+5. Use the Agreement's authorized settings change to call
    `changeSetting(adapter, false, title, content)`. Existing actions keep their
-   previous setting. Keep the prior arbitrator available for its open cases.
-4. Call `unpause()` on the core. Run the checker before allowing Keepers to stake.
+   previous setting. Keep their prior arbitrator available for open cases,
+   collateral returns and withdrawals. Run the post-cutover checker.
 
 ### Pay for disputes
 
@@ -95,27 +106,63 @@ two escrow sides. Agreement funds each dispute through its own bridge.
 ### Read-only check
 
 Save the 18-address JSON object printed by the deployer in the private deployment
-record. Set `DISPUTES_ADDRESSES` to its path. Compare the addresses with the
-receipts and allow Foundry read access to this file as well as the config. Run without a signer or broadcast flag.
+record. Set `DISPUTES_ADDRESSES` to a private JSON object with the 18 address fields
+printed by the deployer. Compare the addresses with the receipts and allow
+Foundry read access to this file and the config. Run without a signer.
 
 ```sh
-forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
+DISPUTES_CHECK_MODE=pre-cutover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
+DISPUTES_CHECK_MODE=post-cutover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 ```
 
-Save the checker table with the deployment record. It verifies the current proxy
-implementation slots and initializer versions, DAO ownership and guardian, RNG
-consumer, weighting with zero stake, actual Disputes parameters, fees, exact
-allowlists and application wiring. It checks that the referenced arbitrators and
-dispute kit are the configured Disputes components. Verify initialization occurred
-in each proxy's creation transaction from the receipts, and compare the deployed
-source on Sourcify. The checker reads the current state, so it cannot attest to
-historic settings beyond the optional prior Agreement setting or to deployments
-unrelated to this stack.
+Save both checker tables with the deployment record. The pre-cutover check
+expects paused staking, untouched case and deposit counters, an empty delayed
+stake queue, no stake and the incumbent Agreement setting. The post-cutover
+check expects enabled staking, a frozen weighting strategy and the new
+Agreement setting. It allows stake and application activity. Both modes
+verify the deployment nonce, Core and Classic kit allowances to stack
+addresses, proxy implementation slots and initializer versions, ownership
+and guardian, randomness, fees and exact allowlists. The round-zero
+optimistic fee has to fit within each relevant configured bond and the
+content side target. Recheck fees against bonds before changing the rate,
+Keeper count or policy.
 
-`npm run test:anvil` exercises the same deploy and check functions with synthetic
-fixtures on a loopback Anvil node. Rehearse the actual governance calls, the
-token/controller, staking, appeals, and the ruling and funding outcomes against
-the separately approved environment. Include the dispute policy text and [ruling order](dispute-rulings.md) in the vote.
+Verify initialization occurred in each proxy's creation transaction from
+the receipts and compare the deployed source on Sourcify. The checker
+reports observable state at the queried block. Historical deployer actions
+and the actual governance authority need receipt and permission review.
+
+`npm run test:anvil` rehearses the deploy and check functions on a loopback
+Anvil node. Separately rehearse the real token/controller, staking, appeals and
+the ruling and funding outcomes in the approved environment. Include the
+dispute policies and [ruling order](dispute-rulings.md) in the vote.
+
+### Known limitations and trust assumptions
+
+- An unresolved dispute can leave collateral and fees locked indefinitely
+  when Keepers or randomness are unavailable, or arbitration is paused.
+  The actual Keeper set must be staked and ready before changing the Agreement
+  setting. Rehearse each phase and execute at least one ruling.
+- Executor and identity cases take one challenge at a time. A first challenger
+  occupies that slot, and the opening requester submits evidence through the
+  optimistic adapter. The contracts expose no third-party evidence channel.
+  Content dispute metadata comes from its opener.
+- The DAO controls Core, sortition and the kit upgrades, pause powers,
+  arbitrary Core and kit owner calls, fee rates, Disputes parameters and
+  allowlists. It can rotate StakeRegistry managers and adapter permissions
+  within their contract rules. Existing locks stay with the manager that
+  made them. Keep the deployed adapters authorized while they serve open
+  cases. An unavailable adapter or a paused, misconfigured or restricted
+  token path can prevent timely arbitration and leave the ordinary default
+  rules in effect.
+- Honey uses a MiniMe controller and transfer controls. Approvals and
+  transfers for stake, collateral, fees, appeals and payouts depend on its
+  deployed policy. Check the controller and its governance before cutover.
+- Square-root weight applies per eligible identity. The DAO-managed registry
+  relies on DAO verification. The optional optimistic registry uses the
+  verified wallet as its identity, so a person with multiple verified
+  accounts can gain additional weight. Enabling it requires an explicit
+  identity and challenge policy.
 
 ## Instances from external factories
 

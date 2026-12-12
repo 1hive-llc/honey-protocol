@@ -41,12 +41,16 @@ contract DeployDisputes is DisputesConfig {
 
     function deploy(string memory path) public returns (Deployment memory deployment) {
         Config memory config = readConfig(path);
+        if (vm.getNonce(config.deployer) != 0) revert InvalidConfig("deployer nonce must start at zero");
         vm.startBroadcast(config.deployer);
         _deployCore(config, deployment);
         _deployProtocol(config, deployment);
         _wireCore(config, deployment);
         _proposeHandover(config.dao, deployment);
         vm.stopBroadcast();
+        if (vm.getNonce(config.deployer) != expectedDeployNonce(config.identity.useOptimisticIdentityRegistry)) {
+            revert InvalidConfig("deployer nonce differs from transaction count");
+        }
         console2.log(serializeDeployment(deployment));
     }
 
@@ -125,18 +129,24 @@ contract DeployDisputes is DisputesConfig {
             config.deployer
         );
         d.optimisticAdapter = address(arbitrator);
-        OptimisticIdentityRegistry optimisticIdentities = new OptimisticIdentityRegistry(
-            ledger,
-            arbitrator,
-            config.identity.applicationBond,
-            config.identity.challengeBond,
-            config.identity.responseBond,
-            config.identity.challengeDuration,
-            config.identity.responseDuration,
-            config.identity.exitDelay
-        );
-        d.optimisticIdentityRegistry = address(optimisticIdentities);
-        d.identityRegistry = address(new IdentityRegistry(config.deployer));
+        if (config.identity.useOptimisticIdentityRegistry) {
+            OptimisticIdentityRegistry optimisticIdentities = new OptimisticIdentityRegistry(
+                ledger,
+                arbitrator,
+                config.identity.applicationBond,
+                config.identity.challengeBond,
+                config.identity.responseBond,
+                config.identity.challengeDuration,
+                config.identity.responseDuration,
+                config.identity.exitDelay
+            );
+            d.optimisticIdentityRegistry = address(optimisticIdentities);
+            ledger.setManager(StakeContext.IDENTITY_BOND, d.optimisticIdentityRegistry);
+            ledger.setManager(StakeContext.REGISTRY_CHALLENGE_BOND, d.optimisticIdentityRegistry);
+            ledger.setManager(StakeContext.REGISTRY_RESPONSE_BOND, d.optimisticIdentityRegistry);
+            arbitrator.setDisputeRequester(d.optimisticIdentityRegistry, true);
+        }
+        d.identityRegistry = address(new IdentityRegistry(config.dao));
         IIdentityRegistry selectedRegistry = IIdentityRegistry(
             config.identity.useOptimisticIdentityRegistry ? d.optimisticIdentityRegistry : d.identityRegistry
         );
@@ -171,12 +181,8 @@ contract DeployDisputes is DisputesConfig {
         content.setIntentExecutor(d.approveAndCallAdapter, true);
         ledger.setDepositor(d.approveAndCallAdapter, true);
         ledger.setManager(StakeContext.CONTENT_CHALLENGE, d.contentManager);
-        ledger.setManager(StakeContext.IDENTITY_BOND, d.optimisticIdentityRegistry);
-        ledger.setManager(StakeContext.REGISTRY_CHALLENGE_BOND, d.optimisticIdentityRegistry);
-        ledger.setManager(StakeContext.REGISTRY_RESPONSE_BOND, d.optimisticIdentityRegistry);
         arbitrator.setDisputeRequester(d.contentManager, true);
         arbitrator.setDisputeRequester(d.executor, true);
-        arbitrator.setDisputeRequester(d.optimisticIdentityRegistry, true);
     }
 
     function _wireCore(Config memory config, Deployment memory d) private {
@@ -226,7 +232,6 @@ contract DeployDisputes is DisputesConfig {
         DisputeKitClassic(d.disputeKit).changeOwner(payable(dao));
         RatesConverter(d.ratesConverter).changeOwner(dao);
         StakeRegistry(d.stakeRegistry).transferOwnership(dao);
-        IdentityRegistry(d.identityRegistry).transferOwnership(dao);
         OptimisticExecutor(payable(d.executor)).transferOwnership(dao);
         KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).transferOwnership(dao);
         ContentChallengeManager(d.contentManager).transferOwnership(dao);

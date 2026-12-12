@@ -8,7 +8,7 @@ import {
     ICourtEligibility
 } from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
 import {RatesConverter} from "../vendor/kleros-v2/contracts/src/arbitration/RatesConverter.sol";
-import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
+import {ISortitionModule, SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
 import {DisputeKitClassic} from "../vendor/kleros-v2/contracts/src/arbitration/dispute-kits/DisputeKitClassic.sol";
 import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
 import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
@@ -22,7 +22,6 @@ import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdap
 import {StakeContext} from "../src/staking/StakeContext.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {IERC20} from "../src/token/IERC20.sol";
-import {IOptimisticArbitrator} from "../src/optimistic/IOptimisticArbitrator.sol";
 import {DisputesConfig, IDisputesAgreementSettings, IDisputesRandomnessGovernance} from "./DisputesConfig.sol";
 
 interface IOwnedDisputesComponent {
@@ -34,19 +33,39 @@ contract CheckDisputes is DisputesConfig {
     bytes32 private constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     bytes32 private constant INITIALIZATION_SLOT = 0xf0c57e16840df040f15088dc2f81fe391c3923bec73e23a9662efc9c229c6a0e;
 
+    // These dynamic-array length slots are pinned to the compiled KlerosCore layout.
+    bytes32 private constant COURTS_SLOT = bytes32(uint256(5));
+    bytes32 private constant DISPUTES_SLOT = bytes32(uint256(7));
+
+    enum Mode {
+        PreCutover,
+        PostCutover
+    }
+
+    error InvalidCheckMode();
+
     error DisputesChecksFailed(uint256 failures);
 
     function run() external view {
         Deployment memory d = abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
-        check(vm.envString("DISPUTES_CONFIG"), d);
+        bytes32 mode = keccak256(bytes(vm.envOr("DISPUTES_CHECK_MODE", string("pre-cutover"))));
+        if (mode == keccak256("pre-cutover")) check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreCutover);
+        else if (mode == keccak256("post-cutover")) check(vm.envString("DISPUTES_CONFIG"), d, Mode.PostCutover);
+        else revert InvalidCheckMode();
     }
 
-    function check(string memory path, Deployment memory d) public view {
+    function check(string memory path, Deployment memory d, Mode mode) public view {
         Config memory config = readConfig(path);
         console2.log("| Check | Result |");
         console2.log("| --- | --- |");
-        uint256 failures = _checkOwners(config, d) + _checkCore(config, d) + _checkWeighting(config, d)
-            + _checkStakeRegistry(config, d) + _checkApplications(config, d);
+        uint256 failures = _checkOwners(config, d) + _checkCore(config, d, mode) + _checkWeighting(config, d, mode)
+            + _checkStakeRegistry(config, d) + _checkApplications(config, d, mode);
+        failures += _row(
+            "Deployer transaction count",
+            vm.getNonce(config.deployer) == expectedDeployNonce(config.identity.useOptimisticIdentityRegistry)
+        );
+        failures += _row("No Core or Classic kit Honey allowances to stack addresses", _noStackAllowances(config, d));
+        if (mode == Mode.PreCutover) failures += _checkFreshState(d);
         if (failures != 0) revert DisputesChecksFailed(failures);
     }
 
@@ -73,7 +92,7 @@ contract CheckDisputes is DisputesConfig {
         return _row(label, target.code.length > 0 && owned.owner() == dao && owned.pendingOwner() == address(0));
     }
 
-    function _checkCore(Config memory c, Deployment memory d) private view returns (uint256 failures) {
+    function _checkCore(Config memory c, Deployment memory d, Mode mode) private view returns (uint256 failures) {
         KlerosCore core = KlerosCore(payable(d.core));
         DisputeKitClassic kit = DisputeKitClassic(d.disputeKit);
         CoreToken honey = CoreToken(c.honey);
@@ -83,8 +102,9 @@ contract CheckDisputes is DisputesConfig {
             "Classic kit proxy and implementation initialization", d.disputeKit, d.disputeKitImplementation
         );
         failures += _row(
-            "Core readiness",
-            !core.paused() && !core.arbitrationPaused() && core.arbitrationPauseGracePeriodEnd() < block.timestamp
+            mode == Mode.PreCutover ? "Core staking paused before cutover" : "Core readiness",
+            core.paused() == (mode == Mode.PreCutover) && !core.arbitrationPaused()
+                && core.arbitrationPauseGracePeriodEnd() < block.timestamp
         );
         failures += _row(
             "Core dependencies",
@@ -120,10 +140,7 @@ contract CheckDisputes is DisputesConfig {
                 "Positive fee and expected Keeper count for optimistic disputes",
                 automationFee > 0 && optimisticQuote / automationFee == c.core.automationKeepers
             );
-            failures += _row(
-                "Content challenge can cover its arbitration fee",
-                optimisticQuote / 2 + optimisticQuote % 2 <= c.content.sideFundingTarget
-            );
+            failures += _row("Round-zero optimistic fee within all relevant bonds", _feeWithinBonds(c, optimisticQuote));
         } else {
             failures += _row("Fee quotes require a valid rate", false);
         }
@@ -167,7 +184,7 @@ contract CheckDisputes is DisputesConfig {
         );
     }
 
-    function _checkWeighting(Config memory c, Deployment memory d) private view returns (uint256 failures) {
+    function _checkWeighting(Config memory c, Deployment memory d, Mode mode) private view returns (uint256 failures) {
         SortitionModule sortition = SortitionModule(d.sortition);
         HoneyStakeWeightStrategy weighting = HoneyStakeWeightStrategy(d.weighting);
         IdentityRegistryEligibility eligibility = IdentityRegistryEligibility(d.eligibility);
@@ -188,9 +205,11 @@ contract CheckDisputes is DisputesConfig {
                 && sortition.treeBranching(AUTOMATION) == c.core.treeBranching
         );
         failures += _row(
-            "Weighting installed before stake",
-            address(sortition.stakeWeightStrategy()) == d.weighting && !sortition.stakingStarted()
-                && sortition.totalStaked() == 0
+            mode == Mode.PreCutover ? "Weighting installed before stake" : "Stake weighting frozen",
+            address(sortition.stakeWeightStrategy()) == d.weighting
+                && (mode == Mode.PreCutover
+                        ? !sortition.stakingStarted() && sortition.totalStaked() == 0
+                        : sortition.stakingStarted())
         );
         failures += _row(
             "Identity weighting policy",
@@ -214,7 +233,7 @@ contract CheckDisputes is DisputesConfig {
         failures += _row("StakeRegistry Honey token", address(ledger.stakeToken()) == c.honey);
         failures += _row(
             "Exact StakeRegistry managers",
-            ledger.managerContextCount() == 4
+            ledger.managerContextCount() == (c.identity.useOptimisticIdentityRegistry ? 4 : 1)
                 && ledger.contextManager(StakeContext.CONTENT_CHALLENGE) == d.contentManager
                 && ledger.contextManager(StakeContext.IDENTITY_BOND) == d.optimisticIdentityRegistry
                 && ledger.contextManager(StakeContext.REGISTRY_CHALLENGE_BOND) == d.optimisticIdentityRegistry
@@ -228,7 +247,11 @@ contract CheckDisputes is DisputesConfig {
         );
     }
 
-    function _checkApplications(Config memory c, Deployment memory d) private view returns (uint256 failures) {
+    function _checkApplications(Config memory c, Deployment memory d, Mode mode)
+        private
+        view
+        returns (uint256 failures)
+    {
         KlerosOptimisticArbitratorAdapter optimistic = KlerosOptimisticArbitratorAdapter(d.optimisticAdapter);
         KlerosAgreementAdapter agreement = KlerosAgreementAdapter(d.agreementAdapter);
         ContentChallengeManager content = ContentChallengeManager(d.contentManager);
@@ -241,9 +264,10 @@ contract CheckDisputes is DisputesConfig {
         );
         failures += _row(
             "Exact optimistic dispute requesters",
-            optimistic.disputeRequesterCount() == 3 && optimistic.disputeRequesters(d.executor)
+            optimistic.disputeRequesterCount() == (c.identity.useOptimisticIdentityRegistry ? 3 : 2)
+                && optimistic.disputeRequesters(d.executor) && optimistic.disputeRequesters(d.contentManager)
                 && optimistic.disputeRequesters(d.optimisticIdentityRegistry)
-                && optimistic.disputeRequesters(d.contentManager)
+                    == c.identity.useOptimisticIdentityRegistry
         );
         failures += _row(
             "Agreement adapter immutables",
@@ -251,7 +275,7 @@ contract CheckDisputes is DisputesConfig {
                 && agreement.agreement() == c.agreement.app
                 && keccak256(agreement.extraData()) == keccak256(_agreementExtraData(c))
         );
-        failures += _checkAgreementSetting(c.agreement, d.agreementAdapter);
+        failures += _checkAgreementSetting(c.agreement, d.agreementAdapter, mode);
         failures += _row(
             "Content escrow and intent links",
             address(content.stakeRegistry()) == d.stakeRegistry && address(content.arbitrator()) == d.optimisticAdapter
@@ -260,40 +284,46 @@ contract CheckDisputes is DisputesConfig {
                 && content.treasury() == c.content.treasury && content.intentExecutorCount() == 1
                 && content.intentExecutors(d.approveAndCallAdapter)
         );
-        failures += _row(
-            "Optimistic identity bonds and wiring",
-            address(identities.stakeRegistry()) == d.stakeRegistry
-                && address(identities.arbitrator()) == d.optimisticAdapter
-                && identities.applicationBond() == c.identity.applicationBond
-                && identities.challengeBond() == c.identity.challengeBond
-                && identities.responseBond() == c.identity.responseBond
-                && identities.challengeDuration() == c.identity.challengeDuration
-                && identities.responseDuration() == c.identity.responseDuration
-                && identities.exitDelay() == c.identity.exitDelay
-        );
-        OptimisticExecutor executor = OptimisticExecutor(payable(d.executor));
-        (
-            IERC20 bondToken,
-            IOptimisticArbitrator arbitrator,
-            uint256 submitterBond,
-            uint256 challengerBond,
-            uint64 challengeDuration,
-            uint64 responseDuration,
-            uint64 executionWindow,
-            string memory metadata,
-            bool enabled
-        ) = executor.agreements(1);
-        failures += _row(
-            "Executor agreement and arbitrator",
-            executor.nextAgreementId() == 2 && enabled && address(bondToken) == c.honey
-                && address(arbitrator) == d.optimisticAdapter && submitterBond == c.executor.submitterBond
-                && challengerBond == c.executor.challengerBond && challengeDuration == c.executor.challengeDuration
-                && responseDuration == c.executor.responseDuration && executionWindow == c.executor.executionWindow
-                && keccak256(bytes(metadata)) == keccak256(bytes(c.executor.metadataURI))
-        );
+        if (c.identity.useOptimisticIdentityRegistry) {
+            failures += _row(
+                "Optimistic identity bonds and wiring",
+                address(identities.stakeRegistry()) == d.stakeRegistry
+                    && address(identities.arbitrator()) == d.optimisticAdapter
+                    && identities.applicationBond() == c.identity.applicationBond
+                    && identities.challengeBond() == c.identity.challengeBond
+                    && identities.responseBond() == c.identity.responseBond
+                    && identities.challengeDuration() == c.identity.challengeDuration
+                    && identities.responseDuration() == c.identity.responseDuration
+                    && identities.exitDelay() == c.identity.exitDelay
+            );
+        } else {
+            failures += _row("Optimistic identity registry disabled", d.optimisticIdentityRegistry == address(0));
+        }
+        failures += _row("Executor agreement and arbitrator", _executorAgreementMatches(c, d));
     }
 
-    function _checkAgreementSetting(AgreementSettings memory c, address adapter)
+    function _executorAgreementMatches(Config memory c, Deployment memory d) private view returns (bool) {
+        OptimisticExecutor executor = OptimisticExecutor(payable(d.executor));
+        (bool ok, bytes memory terms) = d.executor.staticcall(abi.encodeWithSignature("agreements(uint256)", 1));
+        ExecutorSettings memory settings = c.executor;
+        return ok && executor.nextAgreementId() == 2
+            && keccak256(terms)
+                == keccak256(
+                abi.encode(
+                c.honey,
+                d.optimisticAdapter,
+                settings.submitterBond,
+                settings.challengerBond,
+                settings.challengeDuration,
+                settings.responseDuration,
+                settings.executionWindow,
+                settings.metadataURI,
+                true
+            )
+            );
+    }
+
+    function _checkAgreementSetting(AgreementSettings memory c, address adapter, Mode mode)
         private
         view
         returns (uint256 failures)
@@ -301,6 +331,14 @@ contract CheckDisputes is DisputesConfig {
         IDisputesAgreementSettings app = IDisputesAgreementSettings(c.app);
         uint256 id = app.getCurrentSettingId();
         (address arbitrator, address cashier, string memory title, bytes memory content) = app.getSetting(id);
+        if (mode == Mode.PreCutover) {
+            return _row(
+                "Agreement remains on the incumbent setting",
+                arbitrator != adapter
+                    && (c.previousArbitrator == address(0)
+                        || (id == c.previousSettingId && arbitrator == c.previousArbitrator))
+            );
+        }
         failures += _row(
             "Current Agreement setting and disabled cashier",
             arbitrator == adapter && cashier == address(0) && keccak256(bytes(title)) == keccak256(bytes(c.title))
@@ -310,6 +348,76 @@ contract CheckDisputes is DisputesConfig {
             (address previous,,,) = app.getSetting(c.previousSettingId);
             failures += _row(
                 "Prior Agreement setting preserved", id > c.previousSettingId && previous == c.previousArbitrator
+            );
+        }
+    }
+
+    function _noStackAllowances(Config memory c, Deployment memory d) private view returns (bool) {
+        address[24] memory spenders = [
+            c.deployer,
+            c.dao,
+            c.rng,
+            c.honey,
+            c.wrappedNative,
+            c.agreement.app,
+            d.agreementAdapter,
+            d.approveAndCallAdapter,
+            d.contentManager,
+            d.core,
+            d.coreImplementation,
+            d.delegationRegistry,
+            d.disputeKit,
+            d.disputeKitImplementation,
+            d.eligibility,
+            d.executor,
+            d.identityRegistry,
+            d.optimisticAdapter,
+            d.optimisticIdentityRegistry,
+            d.ratesConverter,
+            d.sortition,
+            d.sortitionImplementation,
+            d.stakeRegistry,
+            d.weighting
+        ];
+        IERC20 token = IERC20(c.honey);
+        for (uint256 i; i < spenders.length; ++i) {
+            if (token.allowance(d.core, spenders[i]) != 0 || token.allowance(d.disputeKit, spenders[i]) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function _checkFreshState(Deployment memory d) private view returns (uint256 failures) {
+        OptimisticExecutor executor = OptimisticExecutor(payable(d.executor));
+        failures += _row(
+            "No executor actions or challenges", executor.nextActionId() == 1 && executor.nextChallengeId() == 1
+        );
+        StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
+        failures += _row(
+            "No StakeRegistry deposits or scheduled managers",
+            !ledger.depositsStarted() && ledger.totalDeposited() == 0 && ledger.pendingManagerCount() == 0
+        );
+        failures += _row(
+            "Three configured core policies and no disputes",
+            uint256(vm.load(d.core, COURTS_SLOT)) == 3 && uint256(vm.load(d.core, DISPUTES_SLOT)) == 0
+        );
+        SortitionModule sortition = SortitionModule(d.sortition);
+        failures += _row(
+            "Initial sortition phase and empty delayed-stake queue",
+            sortition.phase() == ISortitionModule.Phase.staking && sortition.delayedStakeReadIndex() == 1
+                && sortition.delayedStakeWriteIndex() == 0 && sortition.disputesWithoutJurors() == 0
+        );
+        failures += _row(
+            "No content challenges or optimistic disputes",
+            ContentChallengeManager(d.contentManager).nextChallengeId() == 1
+                && KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).nextLocalDisputeId() == 0
+        );
+        if (d.optimisticIdentityRegistry != address(0)) {
+            OptimisticIdentityRegistry identity = OptimisticIdentityRegistry(d.optimisticIdentityRegistry);
+            failures += _row(
+                "No optimistic identity applications or challenges",
+                identity.applicationCount() == 0 && identity.memberChallengeCount() == 0
             );
         }
     }
