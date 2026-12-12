@@ -245,6 +245,28 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(stakeRegistry.withdrawableBalanceOf(member), 100 ether);
     }
 
+    function testExitDisablesEligibilityWhileItsBondRemainsChallengeable() public {
+        _verifyUnchallenged(member);
+        vm.prank(member);
+        registry.requestExit();
+        assertFalse(registry.isVerified(member));
+        assertFalse(registry.hasUniqueUserId(member));
+        assertEq(uint256(registry.statusOf(member)), uint256(IIdentityRegistry.IdentityStatus.Exiting));
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+        vm.prank(challenger);
+        uint256 challengeId = registry.challengeMember(member, keccak256("review"));
+
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        registry.claimMemberChallengeDefault(challengeId);
+        assertEq(registry.exitAvailableAt(member), 0);
+        _verifyUnchallenged(member);
+        assertEq(registry.exitAvailableAt(member), 0);
+        vm.prank(member);
+        vm.expectRevert(OptimisticIdentityRegistry.InvalidStatus.selector);
+        registry.finalizeExit();
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+    }
+
     function testExitPausedByActiveChallenge() public {
         _verifyUnchallenged(member);
 

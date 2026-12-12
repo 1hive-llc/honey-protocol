@@ -141,7 +141,9 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
 
     function applyForVerification(bytes32 evidenceHash) external returns (uint256 applicationId) {
         address account = msg.sender;
-        if (_status[account] == IdentityStatus.Verified) revert AlreadyVerified();
+        if (_status[account] == IdentityStatus.Verified || _status[account] == IdentityStatus.Exiting) {
+            revert AlreadyVerified();
+        }
         uint256 latest = latestApplicationOf[account];
         if (latest != 0) {
             ApplicationStatus latestStatus = applications[latest].status;
@@ -150,6 +152,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
             }
         }
 
+        delete exitAvailableAt[account];
         applicationId = ++applicationCount;
         uint64 deadline = uint64(block.timestamp) + challengeDuration;
         applications[applicationId] = Application({
@@ -278,7 +281,9 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
     }
 
     function challengeMember(address member, bytes32 evidenceHash) external returns (uint256 challengeId) {
-        if (_status[member] != IdentityStatus.Verified) revert NotVerified();
+        if (_status[member] != IdentityStatus.Verified && _status[member] != IdentityStatus.Exiting) {
+            revert NotVerified();
+        }
         if (activeMemberChallengeOf[member] != 0) revert ActiveChallenge();
 
         challengeId = ++memberChallengeCount;
@@ -377,12 +382,13 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         if (_status[msg.sender] != IdentityStatus.Verified) revert NotVerified();
         if (activeMemberChallengeOf[msg.sender] != 0) revert ActiveChallenge();
         uint64 availableAt = uint64(block.timestamp) + exitDelay;
+        _status[msg.sender] = IdentityStatus.Exiting;
         exitAvailableAt[msg.sender] = availableAt;
         emit ExitRequested(msg.sender, availableAt);
     }
 
     function finalizeExit() external {
-        if (_status[msg.sender] != IdentityStatus.Verified) revert NotVerified();
+        if (_status[msg.sender] != IdentityStatus.Exiting) revert InvalidStatus();
         if (activeMemberChallengeOf[msg.sender] != 0) revert ActiveChallenge();
         uint64 availableAt = exitAvailableAt[msg.sender];
         if (availableAt == 0) revert InvalidStatus();
@@ -456,6 +462,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
     function _rejectApplication(uint256 applicationId, Application storage application) internal {
         application.status = ApplicationStatus.Rejected;
         _status[application.account] = IdentityStatus.Revoked;
+        delete exitAvailableAt[application.account];
         stakeRegistry.slash(
             application.account,
             StakeContext.IDENTITY_BOND,
@@ -476,6 +483,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         memberChallenge.status = MemberChallengeStatus.ChallengerWon;
         activeMemberChallengeOf[memberChallenge.member] = 0;
         _status[memberChallenge.member] = IdentityStatus.Revoked;
+        delete exitAvailableAt[memberChallenge.member];
         uint256 applicationId = latestApplicationOf[memberChallenge.member];
         stakeRegistry.slash(
             memberChallenge.member,
