@@ -329,6 +329,13 @@ contract OptimisticExecutorTest is Test {
         assertEq(actionHash, expected);
     }
 
+    function testExecutorRejectsDirectNativeTransfers() public {
+        vm.deal(address(this), 1 ether);
+        (bool accepted,) = address(executor).call{value: 1 ether}("");
+        assertFalse(accepted);
+        assertEq(address(executor).balance, 0);
+    }
+
     function testEthValueForwardingAndIncorrectValueReverts() public {
         address[] memory targets = new address[](1);
         targets[0] = address(target);

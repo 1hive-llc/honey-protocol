@@ -149,8 +149,6 @@ contract OptimisticExecutor {
         emit OwnerChanged(address(0), owner);
     }
 
-    receive() external payable {}
-
     function transferOwnership(address newOwner) external onlyOwner {
         if (newOwner.code.length == 0) revert NotOwner();
         pendingOwner = newOwner;
