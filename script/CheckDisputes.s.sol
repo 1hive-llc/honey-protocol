@@ -124,9 +124,6 @@ contract CheckDisputes is DisputesConfig {
                 "Content challenge can cover its arbitration fee",
                 optimisticQuote / 2 + optimisticQuote % 2 <= c.content.sideFundingTarget
             );
-            uint256 balance = KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).feePotBalance();
-            failures += _row("Sponsored arbitration balance", balance >= c.minimumFeePot && balance >= optimisticQuote);
-            console2.log("Sponsored balance in Honey base units", balance);
         } else {
             failures += _row("Fee quotes require a valid rate", false);
         }

@@ -54,8 +54,10 @@ must authorize the new manager as a dispute requester.
 
 ## Funding and claims
 
-A member approves the manager and a collateral amount for the content challenge
-context through `StakeRegistry.approveManager(context, manager, amount)`. Opening
+Before the first direct or approve-and-call open or fund, the member sends a
+separate `StakeRegistry.approveManager(context, manager, amount)` transaction for
+the content challenge context. The amount caps cumulative allocations until
+the member renews the approval. Opening
 or funding a challenge moves that amount from free registry stake into the
 manager's escrow. Contributions are accepted through the response deadline,
 inclusive. After that deadline a partially funded challenge defaults to Remove

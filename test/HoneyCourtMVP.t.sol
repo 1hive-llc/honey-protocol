@@ -79,7 +79,7 @@ contract HoneyCourtMVPTest is Test {
 
     function testStakeCourtRulingCanBeEscalatedAndPausesRulingUntilHumanDecision() public {
         vm.prank(unverified);
-        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"));
+        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"), address(this), 0);
 
         court.ruleStakeCourt(disputeId, 2);
         (bool ruled, uint256 ruling) = court.getRuling(disputeId);
@@ -104,7 +104,7 @@ contract HoneyCourtMVPTest is Test {
 
     function testFrivolousEscalationCanSlashEscalationBond() public {
         vm.prank(unverified);
-        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"));
+        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"), address(this), 0);
         court.ruleStakeCourt(disputeId, 1);
 
         vm.prank(escalator);
@@ -119,7 +119,7 @@ contract HoneyCourtMVPTest is Test {
 
     function testCannotEscalateBeforeStakeCourtRuling() public {
         vm.prank(unverified);
-        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"));
+        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"), address(this), 0);
 
         vm.prank(escalator);
         vm.expectRevert(HoneyCourtMVP.InvalidStatus.selector);

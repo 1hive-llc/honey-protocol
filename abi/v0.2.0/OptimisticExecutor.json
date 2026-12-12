@@ -310,6 +310,11 @@
           "name": "evidenceURI",
           "type": "string",
           "internalType": "string"
+        },
+        {
+          "name": "maxFee",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
       "outputs": [
@@ -320,25 +325,6 @@
         }
       ],
       "stateMutability": "nonpayable"
-    },
-    {
-      "type": "function",
-      "name": "disputeRequested",
-      "inputs": [
-        {
-          "name": "actionId",
-          "type": "uint256",
-          "internalType": "uint256"
-        }
-      ],
-      "outputs": [
-        {
-          "name": "requested",
-          "type": "bool",
-          "internalType": "bool"
-        }
-      ],
-      "stateMutability": "view"
     },
     {
       "type": "function",
@@ -868,19 +854,6 @@
     },
     {
       "type": "event",
-      "name": "DisputeOpeningDeferred",
-      "inputs": [
-        {
-          "name": "actionId",
-          "type": "uint256",
-          "indexed": true,
-          "internalType": "uint256"
-        }
-      ],
-      "anonymous": false
-    },
-    {
-      "type": "event",
       "name": "OwnerChanged",
       "inputs": [
         {
@@ -1101,8 +1074,7 @@
     "challenges(uint256)": "0x8f1d3776",
     "claimDefault(uint256)": "0xfacd66c7",
     "createAgreement(address,address,uint256,uint256,uint64,uint64,uint64,string)": "0x10b144cb",
-    "disputeAction(uint256,string)": "0xfed3ae82",
-    "disputeRequested(uint256)": "0x96f466fa",
+    "disputeAction(uint256,string,uint256)": "0x64411fde",
     "execute(uint256)": "0xfe0d94c1",
     "getAction(uint256)": "0xb6e76873",
     "getActionCalls(uint256)": "0x44d22ff2",

@@ -93,25 +93,6 @@
     },
     {
       "type": "function",
-      "name": "applicationDisputeOpened",
-      "inputs": [
-        {
-          "name": "",
-          "type": "uint256",
-          "internalType": "uint256"
-        }
-      ],
-      "outputs": [
-        {
-          "name": "",
-          "type": "bool",
-          "internalType": "bool"
-        }
-      ],
-      "stateMutability": "view"
-    },
-    {
-      "type": "function",
       "name": "applications",
       "inputs": [
         {
@@ -231,13 +212,7 @@
           "internalType": "bytes32"
         }
       ],
-      "outputs": [
-        {
-          "name": "disputeId",
-          "type": "uint256",
-          "internalType": "uint256"
-        }
-      ],
+      "outputs": [],
       "stateMutability": "nonpayable"
     },
     {
@@ -329,9 +304,20 @@
           "name": "evidenceHash",
           "type": "bytes32",
           "internalType": "bytes32"
+        },
+        {
+          "name": "maxFee",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
-      "outputs": [],
+      "outputs": [
+        {
+          "name": "disputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
       "stateMutability": "nonpayable"
     },
     {
@@ -347,6 +333,11 @@
           "name": "evidenceHash",
           "type": "bytes32",
           "internalType": "bytes32"
+        },
+        {
+          "name": "maxFee",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
       "outputs": [
@@ -600,25 +591,6 @@
     },
     {
       "type": "function",
-      "name": "retryApplicationDispute",
-      "inputs": [
-        {
-          "name": "applicationId",
-          "type": "uint256",
-          "internalType": "uint256"
-        }
-      ],
-      "outputs": [
-        {
-          "name": "",
-          "type": "uint256",
-          "internalType": "uint256"
-        }
-      ],
-      "stateMutability": "nonpayable"
-    },
-    {
-      "type": "function",
       "name": "stakeRegistry",
       "inputs": [],
       "outputs": [
@@ -683,12 +655,6 @@
           "type": "address",
           "indexed": true,
           "internalType": "address"
-        },
-        {
-          "name": "disputeId",
-          "type": "uint256",
-          "indexed": false,
-          "internalType": "uint256"
         },
         {
           "name": "evidenceHash",
@@ -871,25 +837,6 @@
     },
     {
       "type": "event",
-      "name": "IdentityDisputeOpeningDeferred",
-      "inputs": [
-        {
-          "name": "caseId",
-          "type": "uint256",
-          "indexed": true,
-          "internalType": "uint256"
-        },
-        {
-          "name": "isApplication",
-          "type": "bool",
-          "indexed": true,
-          "internalType": "bool"
-        }
-      ],
-      "anonymous": false
-    },
-    {
-      "type": "event",
       "name": "MemberChallengeDefended",
       "inputs": [
         {
@@ -1060,7 +1007,6 @@
     "activeMemberChallengeOf(address)": "0x455a0646",
     "applicationBond()": "0x5a756c9d",
     "applicationCount()": "0xe2aad4a0",
-    "applicationDisputeOpened(uint256)": "0x1253b177",
     "applications(uint256)": "0xdfefadff",
     "applyForVerification(bytes32)": "0x1bfce0c2",
     "arbitrator()": "0x6cc6cde1",
@@ -1070,8 +1016,8 @@
     "challengeMember(address,bytes32)": "0xb2799d0e",
     "claimApplicationDefault(uint256)": "0xba310d34",
     "claimMemberChallengeDefault(uint256)": "0xe003a31a",
-    "defendApplication(uint256,bytes32)": "0xdebc537a",
-    "defendMember(uint256,bytes32)": "0xa42c05aa",
+    "defendApplication(uint256,bytes32,uint256)": "0x9891366a",
+    "defendMember(uint256,bytes32,uint256)": "0x9c3366e0",
     "exitAvailableAt(address)": "0xbf043311",
     "exitDelay()": "0x28388630",
     "finalizeApplication(uint256)": "0x660cfad3",
@@ -1086,7 +1032,6 @@
     "resolveMemberChallenge(uint256)": "0xac3102f9",
     "responseBond()": "0x15dd379c",
     "responseDuration()": "0x854b86d9",
-    "retryApplicationDispute(uint256)": "0x52eddc0b",
     "stakeRegistry()": "0x68304835",
     "statusOf(address)": "0x97a5d5b5",
     "uniqueUserId(address)": "0xca6f0007"

@@ -127,7 +127,10 @@ contract HoneyCourtMVP is IOptimisticArbitrator {
     }
 
     /// @notice IOptimisticArbitrator entrypoint. Defaults to the open stake court.
-    function createDispute(uint8 possibleRulings, bytes calldata metadata) external returns (uint256 disputeId) {
+    function createDispute(uint8 possibleRulings, bytes calldata metadata, address, uint256)
+        external
+        returns (uint256 disputeId)
+    {
         disputeId = _createDispute(HoneyCourtIds.STAKE_COURT, possibleRulings, metadata);
     }
 

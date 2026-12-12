@@ -1034,6 +1034,16 @@
     },
     {
       "type": "error",
+      "name": "FeeApprovalFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "FeeTransferMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "InvalidArbitrationCost",
       "inputs": []
     },

@@ -20,7 +20,10 @@ contract RegistryArbitratorMock is IOptimisticArbitrator {
         return 0;
     }
 
-    function createDispute(uint8 possibleRulings, bytes calldata metadata) external returns (uint256 disputeId) {
+    function createDispute(uint8 possibleRulings, bytes calldata metadata, address, uint256)
+        external
+        returns (uint256 disputeId)
+    {
         disputeId = nextDisputeId++;
         emit DisputeCreated(disputeId, possibleRulings, metadata);
     }
@@ -96,13 +99,13 @@ contract OptimisticIdentityRegistryTest is Test {
         uint256 applicationId = _apply(applicant, "proof");
 
         vm.prank(challenger);
-        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("low-passport"));
+        registry.challengeApplication(applicationId, keccak256("low-passport"));
 
         vm.prank(defender);
         vm.expectRevert(OptimisticIdentityRegistry.ChallengedIdentityOnly.selector);
-        registry.defendApplication(applicationId, keccak256("supporting-proof"));
+        registry.defendApplication(applicationId, keccak256("supporting-proof"), 0);
         vm.prank(applicant);
-        registry.defendApplication(applicationId, keccak256("supporting-proof"));
+        uint256 disputeId = registry.defendApplication(applicationId, keccak256("supporting-proof"), 0);
 
         arbitrator.rule(disputeId, 1);
         registry.resolveApplication(applicationId);
@@ -119,10 +122,10 @@ contract OptimisticIdentityRegistryTest is Test {
         uint256 applicationId = _apply(applicant, "proof");
 
         vm.prank(challenger);
-        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("bad-proof"));
+        registry.challengeApplication(applicationId, keccak256("bad-proof"));
 
         vm.prank(applicant);
-        registry.defendApplication(applicationId, keccak256("weak-defense"));
+        uint256 disputeId = registry.defendApplication(applicationId, keccak256("weak-defense"), 0);
 
         arbitrator.rule(disputeId, 2);
         registry.resolveApplication(applicationId);
@@ -137,9 +140,9 @@ contract OptimisticIdentityRegistryTest is Test {
     function testNoDecisionClosesApplicationAndReleasesEveryBond() public {
         uint256 applicationId = _apply(applicant, "proof");
         vm.prank(challenger);
-        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("challenge"));
+        registry.challengeApplication(applicationId, keccak256("challenge"));
         vm.prank(applicant);
-        registry.defendApplication(applicationId, keccak256("response"));
+        uint256 disputeId = registry.defendApplication(applicationId, keccak256("response"), 0);
 
         arbitrator.rule(disputeId, 0);
         registry.resolveApplication(applicationId);
@@ -150,26 +153,12 @@ contract OptimisticIdentityRegistryTest is Test {
         _apply(applicant, "new proof");
     }
 
-    function testFinalNoDecisionAllowsUndefendedApplicationToRecoverBonds() public {
-        uint256 applicationId = _apply(applicant, "proof");
-        vm.prank(challenger);
-        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("challenge"));
-
-        arbitrator.rule(disputeId, 0);
-        vm.warp(block.timestamp + RESPONSE_DURATION);
-        registry.claimApplicationDefault(applicationId);
-
-        assertFalse(registry.isVerified(applicant));
-        assertEq(stakeRegistry.withdrawableBalanceOf(applicant), 100 ether);
-        assertEq(stakeRegistry.withdrawableBalanceOf(challenger), 100 ether);
-    }
-
     function testNoDecisionClosesMemberChallengeAndAllowsExit() public {
         _verifyUnchallenged(member);
         vm.prank(challenger);
         uint256 challengeId = registry.challengeMember(member, keccak256("challenge"));
         vm.prank(member);
-        uint256 disputeId = registry.defendMember(challengeId, keccak256("response"));
+        uint256 disputeId = registry.defendMember(challengeId, keccak256("response"), 0);
 
         arbitrator.rule(disputeId, 0);
         registry.resolveMemberChallenge(challengeId);
@@ -189,6 +178,7 @@ contract OptimisticIdentityRegistryTest is Test {
 
         vm.prank(challenger);
         registry.challengeApplication(applicationId, keccak256("bad-proof"));
+        assertEq(arbitrator.nextDisputeId(), 1);
 
         vm.warp(block.timestamp + RESPONSE_DURATION);
         registry.claimApplicationDefault(applicationId);
@@ -207,9 +197,9 @@ contract OptimisticIdentityRegistryTest is Test {
 
         vm.prank(defender);
         vm.expectRevert(OptimisticIdentityRegistry.ChallengedIdentityOnly.selector);
-        registry.defendMember(challengeId, keccak256("member-defense"));
+        registry.defendMember(challengeId, keccak256("member-defense"), 0);
         vm.prank(member);
-        uint256 disputeId = registry.defendMember(challengeId, keccak256("member-defense"));
+        uint256 disputeId = registry.defendMember(challengeId, keccak256("member-defense"), 0);
 
         arbitrator.rule(disputeId, 1);
         registry.resolveMemberChallenge(challengeId);

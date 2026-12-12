@@ -42,7 +42,7 @@ contract DeployContentChallengeTest is Test {
         token = new MockMiniMeHoney("Synthetic Honey", "HNY");
         core = new KlerosCore();
         canonicalRegistry = new StakeRegistry(token, registryOwner);
-        existingArbitrator = new ContentArbitratorMock(1 ether);
+        existingArbitrator = new ContentArbitratorMock(token, 1 ether);
         layerScript = new DeployContentChallengeLayer();
         canonicalScript = new DeployContentChallengeManagerOnCanonicalStake();
 

@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import "forge-std/Test.sol";
+import {IERC20} from "../src/token/IERC20.sol";
 import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
 import {IOptimisticArbitrator} from "../src/optimistic/IOptimisticArbitrator.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
@@ -11,6 +12,7 @@ import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {StakeContext} from "../src/staking/StakeContext.sol";
 
 contract ContentArbitratorMock is IOptimisticArbitrator {
+    IERC20 public immutable token;
     uint256 public cost;
     uint256 public nextDisputeId;
     mapping(uint256 => bool) public ruled;
@@ -18,7 +20,8 @@ contract ContentArbitratorMock is IOptimisticArbitrator {
 
     event DisputeCreated(uint256 indexed disputeId, uint8 possibleRulings, bytes metadata);
 
-    constructor(uint256 cost_) {
+    constructor(IERC20 token_, uint256 cost_) {
+        token = token_;
         cost = cost_;
     }
 
@@ -30,7 +33,12 @@ contract ContentArbitratorMock is IOptimisticArbitrator {
         return cost;
     }
 
-    function createDispute(uint8 possibleRulings, bytes calldata metadata) external returns (uint256 disputeId) {
+    function createDispute(uint8 possibleRulings, bytes calldata metadata, address payer, uint256 maxFee)
+        external
+        returns (uint256 disputeId)
+    {
+        require(cost <= maxFee);
+        if (cost > 0) require(token.transferFrom(payer, address(this), cost));
         disputeId = nextDisputeId++;
         emit DisputeCreated(disputeId, possibleRulings, metadata);
     }
@@ -69,7 +77,7 @@ contract ContentChallengeManagerTest is Test {
     function setUp() public {
         token = new MockERC20("Honey", "HNY");
         registry = new StakeRegistry(token, owner);
-        arbitrator = new ContentArbitratorMock(COST);
+        arbitrator = new ContentArbitratorMock(token, COST);
         manager = new ContentChallengeManager(registry, arbitrator, treasury, TARGET, RESPONSE_DURATION, owner);
 
         vm.prank(owner);
@@ -372,7 +380,7 @@ contract ContentChallengeManagerTest is Test {
 
     function testOpenChallengeKeepsItsOriginalArbitrator() public {
         uint256 challengeId = _open();
-        ContentArbitratorMock nextArbitrator = new ContentArbitratorMock(COST);
+        ContentArbitratorMock nextArbitrator = new ContentArbitratorMock(token, COST);
         vm.prank(owner);
         manager.setConfig(nextArbitrator, treasury, TARGET, RESPONSE_DURATION);
         _fundRestoreFull(challengeId);
@@ -424,7 +432,7 @@ contract ContentChallengeManagerTest is Test {
     {
         hny = new MockMiniMeHoney("Honey", "HNY");
         miniMeRegistry = new StakeRegistry(hny, owner);
-        ContentArbitratorMock miniMeArbitrator = new ContentArbitratorMock(COST);
+        ContentArbitratorMock miniMeArbitrator = new ContentArbitratorMock(hny, COST);
         miniMeManager =
             new ContentChallengeManager(miniMeRegistry, miniMeArbitrator, treasury, TARGET, RESPONSE_DURATION, owner);
         adapter = new HoneyApproveAndCallAdapter(hny, miniMeRegistry, miniMeManager);

@@ -37,7 +37,6 @@ outside the repository. The example addresses and amounts are for local fixtures
 | `executor` | Submitter and challenger bonds in Honey base units, challenge, response, execution and ruling finality times in seconds, and the executor policy URI. |
 | `content` | Per-side target in Honey base units and response duration in seconds. The treasury address is a reserved metadata field. |
 | `agreement` | Existing Agreement app, new setting title and hex-encoded content, and optional previous setting ID and arbitrator. Use zero for `previousArbitrator` if there is no prior setting to compare. |
-| `minimumFeePot` | Minimum sponsored balance in Honey base units for the post-deployment check. Fund enough to cover at least one current arbitration quote. |
 
 Run the script first as a simulation, then add `--broadcast` only on the approved
 deployment. Give Foundry read-only permission for the private JSON path via
@@ -69,17 +68,29 @@ until the ownership, randomness and Agreement calls are ready.
 1. Call `acceptOwnership()` on the core, sortition, Classic kit, rates converter,
    StakeRegistry, identity registry, optimistic executor, optimistic adapter and
    content manager.
-2. Set the randomness provider's consumer to the sortition proxy. Fund the
-   optimistic adapter with Honey by granting the adapter an allowance and calling
-   `fundFeePot(amount)`. Propose who funds and monitors the pot using
-   `feePotBalance()` and the `FeePotFunded` event. Content challenges pay their
-   own fee from their escrow. During a pot shortfall, timely recorded defenses
-   can retry until their response deadline and close without a decision if the
-   dispute still cannot open.
+2. Set the randomness provider's consumer to the sortition proxy.
 3. Use the Agreement's authorized setting change to call
    `changeSetting(adapter, false, title, content)`. Existing actions keep their
    previous setting. Keep the prior arbitrator available for its open cases.
 4. Call `unpause()` on the core. Run the checker before allowing Keepers to stake.
+
+### Pay for disputes
+
+The optimistic adapter charges the current Honey fee to the person opening the
+dispute. The executor submitter and the challenged identity each open their
+dispute as part of their defense. An application challenge posts its bond
+immediately and only opens arbitration if the applicant defends. The payer
+grants the adapter a Honey allowance and signs a maximum fee in the defense
+call. A failed call rolls back all case and fee changes. The payer can retry
+before the response deadline. A defense that never opens a dispute leaves the
+original default rules in place.
+
+The Disputes core consumes the fee for Keeper compensation. A winning payer can
+recover the cost from the opponent's forfeited bond up to the amount of that
+award. A no-decision ruling returns the bonds while the fee remains spent.
+The adapter tracks each charge through `ArbitrationFeePaid` and
+`arbitrationFeePaid(disputeId)`. Each content dispute funds its own fee from its
+two escrow sides. Agreement funds each dispute through its own bridge.
 
 ### Read-only check
 

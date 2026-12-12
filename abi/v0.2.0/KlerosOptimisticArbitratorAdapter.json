@@ -53,6 +53,25 @@
     },
     {
       "type": "function",
+      "name": "arbitrationFeePaid",
+      "inputs": [
+        {
+          "name": "localDisputeId",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fee",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "automationCourtExtraData",
       "inputs": [],
       "outputs": [
@@ -77,6 +96,16 @@
           "name": "metadata",
           "type": "bytes",
           "internalType": "bytes"
+        },
+        {
+          "name": "payer",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "maxFee",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
       "outputs": [
@@ -175,19 +204,6 @@
     },
     {
       "type": "function",
-      "name": "feePotBalance",
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "",
-          "type": "uint256",
-          "internalType": "uint256"
-        }
-      ],
-      "stateMutability": "view"
-    },
-    {
-      "type": "function",
       "name": "feeToken",
       "inputs": [],
       "outputs": [
@@ -198,19 +214,6 @@
         }
       ],
       "stateMutability": "view"
-    },
-    {
-      "type": "function",
-      "name": "fundFeePot",
-      "inputs": [
-        {
-          "name": "amount",
-          "type": "uint256",
-          "internalType": "uint256"
-        }
-      ],
-      "outputs": [],
-      "stateMutability": "nonpayable"
     },
     {
       "type": "function",
@@ -393,22 +396,35 @@
       "stateMutability": "nonpayable"
     },
     {
-      "type": "function",
-      "name": "withdrawFeeToken",
+      "type": "event",
+      "name": "ArbitrationFeePaid",
       "inputs": [
         {
-          "name": "recipient",
+          "name": "disputeId",
+          "type": "uint256",
+          "indexed": true,
+          "internalType": "uint256"
+        },
+        {
+          "name": "payer",
           "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "token",
+          "type": "address",
+          "indexed": true,
           "internalType": "address"
         },
         {
           "name": "amount",
           "type": "uint256",
+          "indexed": false,
           "internalType": "uint256"
         }
       ],
-      "outputs": [],
-      "stateMutability": "nonpayable"
+      "anonymous": false
     },
     {
       "type": "event",
@@ -444,31 +460,6 @@
           "type": "bytes",
           "indexed": false,
           "internalType": "bytes"
-        }
-      ],
-      "anonymous": false
-    },
-    {
-      "type": "event",
-      "name": "FeePotFunded",
-      "inputs": [
-        {
-          "name": "funder",
-          "type": "address",
-          "indexed": true,
-          "internalType": "address"
-        },
-        {
-          "name": "token",
-          "type": "address",
-          "indexed": true,
-          "internalType": "address"
-        },
-        {
-          "name": "amount",
-          "type": "uint256",
-          "indexed": false,
-          "internalType": "uint256"
         }
       ],
       "anonymous": false
@@ -635,7 +626,7 @@
     },
     {
       "type": "error",
-      "name": "FeeFundingTooLow",
+      "name": "FeeLimitExceeded",
       "inputs": [
         {
           "name": "required",
@@ -643,7 +634,7 @@
           "internalType": "uint256"
         },
         {
-          "name": "available",
+          "name": "maximum",
           "type": "uint256",
           "internalType": "uint256"
         }
@@ -651,7 +642,17 @@
     },
     {
       "type": "error",
+      "name": "FeeTransferMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "OwnerOnly",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ReentrancyGuardReentrantCall",
       "inputs": []
     },
     {
@@ -678,15 +679,14 @@
   "selectors": {
     "acceptOwnership()": "0x79ba5097",
     "arbitrationCost()": "0x697b05a2",
+    "arbitrationFeePaid(uint256)": "0x49dbde78",
     "automationCourtExtraData()": "0x496456e7",
-    "createDispute(uint8,bytes)": "0xe709d538",
+    "createDispute(uint8,bytes,address,uint256)": "0xffca7f4c",
     "disputeRequester(uint256)": "0xad2bee8c",
     "disputeRequesterCount()": "0xaf73326d",
     "disputeRequesters(address)": "0xa4123229",
     "disputes(uint256)": "0x564a565d",
-    "feePotBalance()": "0xc683b73f",
     "feeToken()": "0x647846a5",
-    "fundFeePot(uint256)": "0xc3ec37fb",
     "getRuling(uint256)": "0x4489bf15",
     "klerosCore()": "0xd5afec7b",
     "localDisputeByKlerosDispute(uint256)": "0x61319223",
@@ -697,7 +697,6 @@
     "rule(uint256,uint256)": "0x311a6c56",
     "setDisputeRequester(address,bool)": "0x3be135bb",
     "submitEvidence(uint256,address,bytes)": "0x7cb57c64",
-    "transferOwnership(address)": "0xf2fde38b",
-    "withdrawFeeToken(address,uint256)": "0xb2ef14e3"
+    "transferOwnership(address)": "0xf2fde38b"
   }
 }

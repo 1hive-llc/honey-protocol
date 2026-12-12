@@ -390,30 +390,6 @@
     },
     {
       "type": "function",
-      "name": "recoveryAvailableAt",
-      "inputs": [
-        {
-          "name": "context",
-          "type": "bytes32",
-          "internalType": "bytes32"
-        },
-        {
-          "name": "manager",
-          "type": "address",
-          "internalType": "address"
-        }
-      ],
-      "outputs": [
-        {
-          "name": "availableAt",
-          "type": "uint64",
-          "internalType": "uint64"
-        }
-      ],
-      "stateMutability": "view"
-    },
-    {
-      "type": "function",
       "name": "release",
       "inputs": [
         {
@@ -435,24 +411,6 @@
           "name": "amount",
           "type": "uint256",
           "internalType": "uint256"
-        }
-      ],
-      "outputs": [],
-      "stateMutability": "nonpayable"
-    },
-    {
-      "type": "function",
-      "name": "releaseRetiredLock",
-      "inputs": [
-        {
-          "name": "context",
-          "type": "bytes32",
-          "internalType": "bytes32"
-        },
-        {
-          "name": "lockId",
-          "type": "bytes32",
-          "internalType": "bytes32"
         }
       ],
       "outputs": [],
@@ -1008,11 +966,6 @@
     },
     {
       "type": "error",
-      "name": "RecoveryNotReady",
-      "inputs": []
-    },
-    {
-      "type": "error",
       "name": "ReentrancyGuardReentrantCall",
       "inputs": []
     },
@@ -1058,9 +1011,7 @@
     "owner()": "0x8da5cb5b",
     "pendingManager(bytes32)": "0x78294a3e",
     "pendingOwner()": "0xe30c3978",
-    "recoveryAvailableAt(bytes32,address)": "0xfa897b22",
     "release(address,bytes32,bytes32,uint256)": "0xd09507a0",
-    "releaseRetiredLock(bytes32,bytes32)": "0x76a6c7f7",
     "setDepositor(address,bool)": "0x6f860d74",
     "setManager(bytes32,address)": "0x54ee2090",
     "slash(address,bytes32,bytes32,address,uint256)": "0xc065b934",

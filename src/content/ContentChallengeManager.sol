@@ -66,6 +66,8 @@ contract ContentChallengeManager is ReentrancyGuard {
     error UnknownChallenge();
     error NotIntentExecutor();
     error InvalidArbitrationCost();
+    error FeeApprovalFailed();
+    error FeeTransferMismatch();
     error NothingToClaim();
 
     IStakeRegistry public immutable stakeRegistry;
@@ -235,8 +237,16 @@ contract ContentChallengeManager is ReentrancyGuard {
         settlement.restoreFee = cost - settlement.removeFee;
         if (settlement.restoreFee > c.restoreFunded) revert InvalidArbitrationCost();
         c.status = Status.Disputed;
-        if (cost > 0) stakeRegistry.stakeToken().safeTransfer(address(caseArbitrator), cost);
-        localDisputeId = caseArbitrator.createDispute(2, bytes(evidenceURI));
+        IERC20 token = stakeRegistry.stakeToken();
+        uint256 balance = token.balanceOf(address(this));
+        if (cost > 0 && !token.approve(address(caseArbitrator), cost)) revert FeeApprovalFailed();
+        localDisputeId = caseArbitrator.createDispute(2, bytes(evidenceURI), address(this), cost);
+        if (
+            token.balanceOf(address(this)) != balance - cost
+                || token.allowance(address(this), address(caseArbitrator)) != 0
+        ) {
+            revert FeeTransferMismatch();
+        }
         c.localDisputeId = localDisputeId;
         challengeByLocalDispute[address(caseArbitrator)][localDisputeId] = challengeId;
         emit ContentChallengeDisputed(challengeId, localDisputeId, cost, evidenceURI);

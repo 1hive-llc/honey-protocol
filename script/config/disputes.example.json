@@ -72,7 +72,6 @@
     "responseDuration": 86400,
     "useOptimisticIdentityRegistry": false
   },
-  "minimumFeePot": 1000000000000000000,
   "rng": "0x0000000000000000000000000000000000001007",
   "wrappedNative": "0x0000000000000000000000000000000000001008"
 }

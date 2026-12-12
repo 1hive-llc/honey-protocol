@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IOptimisticArbitrator} from "./IOptimisticArbitrator.sol";
 import {SafeERC20} from "../token/SafeERC20.sol";
 import {IERC20} from "../token/IERC20.sol";
@@ -13,16 +14,15 @@ interface IKlerosCoreForOptimisticAdapter {
 }
 
 /// @notice Adapts Kleros v2's ERC20-fee arbitrator API to Honey's optimistic executor interface.
-/// @dev Fund this adapter with the configured fee token before executor disputes are created. The adapter
-/// relies on native Kleros court hierarchy for automation-to-human escalation and only releases an
-/// automation-court ruling after `openRulingFinalityDelay`.
-contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
+/// @dev Each authorized request pulls its own fee from the payer and consumes it in the same transaction.
+contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     error OwnerOnly();
     error RequesterOnly();
     error CoreOnly();
-    error FeeFundingTooLow(uint256 required, uint256 available);
+    error FeeLimitExceeded(uint256 required, uint256 maximum);
+    error FeeTransferMismatch();
     error ZeroAddress();
     error DisputeNotFound();
     error FeeApprovalFailed();
@@ -35,7 +35,7 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
     }
 
     event RequesterSet(address indexed requester, bool allowed);
-    event FeePotFunded(address indexed funder, address indexed token, uint256 amount);
+    event ArbitrationFeePaid(uint256 indexed disputeId, address indexed payer, address indexed token, uint256 amount);
     event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
     event ExtraDataChanged(bytes automationCourtExtraData);
@@ -62,6 +62,7 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
 
     mapping(uint256 localDisputeId => DisputeLink link) public disputes;
     mapping(uint256 localDisputeId => address requester) public disputeRequester;
+    mapping(uint256 localDisputeId => uint256 fee) public arbitrationFeePaid;
     mapping(uint256 klerosDisputeId => uint256 localDisputeId) public localDisputeByKlerosDispute;
 
     modifier onlyOwner() {
@@ -103,11 +104,6 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
         delete pendingOwner;
     }
 
-    function withdrawFeeToken(address recipient, uint256 amount) external onlyOwner {
-        if (recipient == address(0)) revert ZeroAddress();
-        feeToken.safeTransfer(recipient, amount);
-    }
-
     function setDisputeRequester(address requester, bool allowed) external onlyOwner {
         if (allowed && requester.code.length == 0) revert RequesterOnly();
         if (disputeRequesters[requester] == allowed) return;
@@ -117,34 +113,36 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
         emit RequesterSet(requester, allowed);
     }
 
-    function feePotBalance() public view returns (uint256) {
-        return feeToken.balanceOf(address(this));
-    }
-
-    function fundFeePot(uint256 amount) external {
-        IERC20 token = feeToken;
-        uint256 beforeBalance = token.balanceOf(address(this));
-        token.safeTransferFrom(msg.sender, address(this), amount);
-        emit FeePotFunded(msg.sender, address(token), token.balanceOf(address(this)) - beforeBalance);
-    }
-
     function arbitrationCost() public view returns (uint256) {
         return klerosCore.arbitrationCost(automationCourtExtraData, feeToken);
     }
 
-    function createDispute(uint8 numberOfChoices, bytes calldata metadata) external returns (uint256 localDisputeId) {
+    function createDispute(uint8 numberOfChoices, bytes calldata metadata, address payer, uint256 maxFee)
+        external
+        nonReentrant
+        returns (uint256 localDisputeId)
+    {
         if (!disputeRequesters[msg.sender]) revert RequesterOnly();
         uint256 cost = arbitrationCost();
-        uint256 balance = feePotBalance();
-        if (balance < cost) revert FeeFundingTooLow(cost, balance);
-        if (!feeToken.approve(address(klerosCore), cost)) revert FeeApprovalFailed();
+        if (cost > maxFee) revert FeeLimitExceeded(cost, maxFee);
+        IERC20 token = feeToken;
+        uint256 beforeBalance = token.balanceOf(address(this));
+        token.safeTransferFrom(payer, address(this), cost);
+        if (token.balanceOf(address(this)) != beforeBalance + cost) revert FeeTransferMismatch();
+        if (!token.approve(address(klerosCore), cost)) revert FeeApprovalFailed();
 
-        uint256 klerosDisputeId = klerosCore.createDispute(numberOfChoices, automationCourtExtraData, feeToken, cost);
+        uint256 klerosDisputeId = klerosCore.createDispute(numberOfChoices, automationCourtExtraData, token, cost);
+        if (token.balanceOf(address(this)) != beforeBalance || token.allowance(address(this), address(klerosCore)) != 0)
+        {
+            revert FeeTransferMismatch();
+        }
         localDisputeId = nextLocalDisputeId++;
         disputes[localDisputeId].klerosDisputeId = klerosDisputeId;
         disputeRequester[localDisputeId] = msg.sender;
+        arbitrationFeePaid[localDisputeId] = cost;
         localDisputeByKlerosDispute[klerosDisputeId] = localDisputeId;
 
+        emit ArbitrationFeePaid(localDisputeId, payer, address(token), cost);
         emit KlerosDisputeCreated(localDisputeId, klerosDisputeId, msg.sender, metadata);
     }
 

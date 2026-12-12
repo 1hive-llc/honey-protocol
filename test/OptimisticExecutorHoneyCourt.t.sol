@@ -111,7 +111,7 @@ contract OptimisticExecutorHoneyCourtTest is Test {
         executor.challengeAction(actionId, 0, "ipfs://challenge");
 
         vm.prank(submitter);
-        executor.disputeAction(actionId, "ipfs://defense");
+        executor.disputeAction(actionId, "ipfs://defense", 0);
     }
 
     function _fundApproveAndDeposit(address account, uint256 amount) internal {

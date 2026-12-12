@@ -102,7 +102,6 @@ contract OptimisticExecutor {
     mapping(uint256 agreementId => Agreement agreement) public agreements;
     mapping(uint256 actionId => Action action) private actions;
     mapping(uint256 challengeId => Challenge challenge) public challenges;
-    mapping(uint256 actionId => bool requested) public disputeRequested;
     mapping(bytes32 disputeKey => uint256 actionId) public actionByDispute;
 
     event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
@@ -127,7 +126,6 @@ contract OptimisticExecutor {
     event ActionDisputed(
         uint256 indexed actionId, uint256 indexed challengeId, uint256 indexed disputeId, string evidenceURI
     );
-    event DisputeOpeningDeferred(uint256 indexed actionId);
     event DefaultClaimed(uint256 indexed actionId, uint256 indexed challengeId);
     event ActionAllowed(uint256 indexed actionId, uint256 indexed disputeId);
     event ActionRejected(uint256 indexed actionId, uint256 indexed disputeId);
@@ -333,7 +331,7 @@ contract OptimisticExecutor {
         emit SettlementAccepted(actionId, action.challengeId, challenge.settlementOffer);
     }
 
-    function disputeAction(uint256 actionId, string calldata evidenceURI)
+    function disputeAction(uint256 actionId, string calldata evidenceURI, uint256 maxFee)
         external
         nonReentrant
         returns (uint256 disputeId)
@@ -348,14 +346,7 @@ contract OptimisticExecutor {
 
         bytes memory metadata =
             abi.encode(actionId, action.challengeId, action.metadataURI, challenge.evidenceURI, evidenceURI);
-        disputeRequested[actionId] = true;
-        try action.arbitrator.createDispute(2, metadata) returns (uint256 id) {
-            disputeId = id;
-        } catch {
-            action.status = ActionStatus.Challenged;
-            emit DisputeOpeningDeferred(actionId);
-            return 0;
-        }
+        disputeId = action.arbitrator.createDispute(2, metadata, msg.sender, maxFee);
         action.arbitrator.submitEvidence(disputeId, action.submitter, bytes(evidenceURI));
         action.arbitrator.submitEvidence(disputeId, challenge.challenger, bytes(challenge.evidenceURI));
 
@@ -371,10 +362,6 @@ contract OptimisticExecutor {
         Challenge storage challenge = _getChallenge(action.challengeId);
         if (block.timestamp < challenge.responseDeadline) revert ResponseWindowOpen();
 
-        if (disputeRequested[actionId]) {
-            _closeWithoutDecision(actionId, action, challenge);
-            return;
-        }
         action.status = ActionStatus.Rejected;
 
         if (action.submitterBond > 0) _transferBond(action.bondToken, challenge.challenger, action.submitterBond);

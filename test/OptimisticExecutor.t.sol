@@ -18,7 +18,7 @@ contract ExecutorTestArbitrator is IOptimisticArbitrator {
         return 0;
     }
 
-    function createDispute(uint8, bytes calldata) external returns (uint256) {
+    function createDispute(uint8, bytes calldata, address, uint256) external returns (uint256) {
         return nextDisputeId++;
     }
 
@@ -137,7 +137,7 @@ contract OptimisticExecutorTest is Test {
         executor.challengeAction(actionId, 0, "ipfs://challenge");
 
         vm.prank(submitter);
-        uint256 disputeId = executor.disputeAction(actionId, "ipfs://submitter");
+        uint256 disputeId = executor.disputeAction(actionId, "ipfs://submitter", 0);
 
         arbitrator.rule(disputeId, 1);
         executor.resolve(actionId);
@@ -163,7 +163,7 @@ contract OptimisticExecutorTest is Test {
         executor.challengeAction(actionId, 0, "ipfs://challenge");
 
         vm.prank(submitter);
-        uint256 disputeId = executor.disputeAction(actionId, "ipfs://submitter");
+        uint256 disputeId = executor.disputeAction(actionId, "ipfs://submitter", 0);
 
         arbitrator.rule(disputeId, 2);
         executor.resolve(actionId);
@@ -194,7 +194,7 @@ contract OptimisticExecutorTest is Test {
 
         vm.prank(submitter);
         vm.expectRevert(OptimisticExecutor.ResponseWindowClosed.selector);
-        executor.disputeAction(actionId, "ipfs://late");
+        executor.disputeAction(actionId, "ipfs://late", 0);
     }
 
     function testActionExpiry() public {
@@ -252,7 +252,7 @@ contract OptimisticExecutorTest is Test {
         vm.prank(challenger);
         executor.challengeAction(actionId, 0, "ipfs://challenge");
         vm.prank(submitter);
-        uint256 disputeId = executor.disputeAction(actionId, "ipfs://submitter");
+        uint256 disputeId = executor.disputeAction(actionId, "ipfs://submitter", 0);
 
         arbitrator.rule(disputeId, 1);
         executor.resolve(actionId);
@@ -485,12 +485,12 @@ contract OptimisticExecutorTest is Test {
         vm.prank(challenger);
         executor.challengeAction(firstActionId, 0, "ipfs://challenge-1");
         vm.prank(submitter);
-        uint256 firstDisputeId = executor.disputeAction(firstActionId, "ipfs://submitter-1");
+        uint256 firstDisputeId = executor.disputeAction(firstActionId, "ipfs://submitter-1", 0);
 
         vm.prank(challenger);
         executor.challengeAction(secondActionId, 0, "ipfs://challenge-2");
         vm.prank(submitter);
-        uint256 secondDisputeId = executor.disputeAction(secondActionId, "ipfs://submitter-2");
+        uint256 secondDisputeId = executor.disputeAction(secondActionId, "ipfs://submitter-2", 0);
 
         assertEq(firstDisputeId, secondDisputeId, "both arbitrators start dispute ids at 1");
 

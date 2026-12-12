@@ -90,7 +90,6 @@ abstract contract DisputesConfig is Script {
         address honey;
         DisputesPolicy human;
         IdentitySettings identity;
-        uint256 minimumFeePot;
         address rng;
         address wrappedNative;
     }

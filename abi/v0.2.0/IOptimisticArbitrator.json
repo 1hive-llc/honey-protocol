@@ -26,6 +26,16 @@
           "name": "metadata",
           "type": "bytes",
           "internalType": "bytes"
+        },
+        {
+          "name": "payer",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "maxFee",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
       "outputs": [
@@ -87,7 +97,7 @@
   ],
   "selectors": {
     "arbitrationCost()": "0x697b05a2",
-    "createDispute(uint8,bytes)": "0xe709d538",
+    "createDispute(uint8,bytes,address,uint256)": "0xffca7f4c",
     "getRuling(uint256)": "0x4489bf15",
     "submitEvidence(uint256,address,bytes)": "0x7cb57c64"
   }

@@ -8,7 +8,6 @@ import {DeployDisputes} from "../script/DeployDisputes.s.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
 import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
 import {MockMiniMeHoney} from "../src/mocks/MockMiniMeHoney.sol";
-import {KlerosOptimisticArbitratorAdapter} from "../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
 import {KlerosCore} from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
 import {IRNG} from "../vendor/kleros-v2/contracts/src/rng/IRNG.sol";
 
@@ -144,11 +143,6 @@ contract DeployDisputesTest is Test {
             )
         );
         dao.execute(d.core, abi.encodeCall(KlerosCore.unpause, ()));
-
-        MockMiniMeHoney token = MockMiniMeHoney(c.honey);
-        token.mint(address(this), c.minimumFeePot);
-        assertTrue(token.approve(d.optimisticAdapter, c.minimumFeePot));
-        KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).fundFeePot(c.minimumFeePot);
     }
 
     function _installFixtures() private {
