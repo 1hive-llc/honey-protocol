@@ -1271,7 +1271,7 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     function appealCostInFeeToken(uint256 _disputeID) public view returns (uint256) {
         IERC20 token = getDisputeFeeToken(_disputeID);
         uint256 cost = appealCost(_disputeID);
-        return token == NATIVE_CURRENCY ? cost : convertEthToTokenAmount(token, cost);
+        return token == NATIVE_CURRENCY || cost == NON_PAYABLE_AMOUNT ? cost : convertEthToTokenAmount(token, cost);
     }
 
     /// @notice Gets the start and the end of a specified dispute's current appeal period.
