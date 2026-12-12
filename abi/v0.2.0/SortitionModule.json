@@ -256,6 +256,24 @@
     },
     {
       "type": "function",
+      "name": "evictIneligibleStake",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "courtID",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
       "name": "executeDelayedStakes",
       "inputs": [
         {
@@ -1262,6 +1280,11 @@
     },
     {
       "type": "error",
+      "name": "NoStakeToEvict",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "NotDrawingPhase",
       "inputs": []
     },
@@ -1288,6 +1311,16 @@
     {
       "type": "error",
       "name": "RandomNumberNotReady",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakeEvictionFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StakeStillEligible",
       "inputs": []
     },
     {
@@ -1334,6 +1367,7 @@
     "delayedStakes(uint256)": "0xf6b4d82d",
     "disputesWithoutJurors()": "0x03432744",
     "draw(uint96,uint256,uint256)": "0xd045e002",
+    "evictIneligibleStake(address,uint96)": "0xd0c94976",
     "executeDelayedStakes(uint256)": "0x35975f4a",
     "forcedUnstake(address,uint96)": "0x9d560867",
     "forcedUnstakeAllCourts(address)": "0xaa9ebfb7",

@@ -377,6 +377,19 @@
     },
     {
       "type": "function",
+      "name": "pendingManagerCount",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "pendingOwner",
       "inputs": [],
       "outputs": [
@@ -1010,6 +1023,7 @@
     "managerContextCount()": "0xb8b2374a",
     "owner()": "0x8da5cb5b",
     "pendingManager(bytes32)": "0x78294a3e",
+    "pendingManagerCount()": "0xe859e10a",
     "pendingOwner()": "0xe30c3978",
     "release(address,bytes32,bytes32,uint256)": "0xd09507a0",
     "setDepositor(address,bool)": "0x6f860d74",
