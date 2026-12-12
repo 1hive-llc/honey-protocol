@@ -12,6 +12,10 @@
       "stateMutability": "nonpayable"
     },
     {
+      "type": "receive",
+      "stateMutability": "payable"
+    },
+    {
       "type": "function",
       "name": "MAX_BATCH_SIZE",
       "inputs": [],
@@ -918,6 +922,11 @@
     },
     {
       "type": "error",
+      "name": "ArbitrationFeeExceedsBonds",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "ArrayLengthMismatch",
       "inputs": []
     },
@@ -970,6 +979,11 @@
     {
       "type": "error",
       "name": "InvalidRuling",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NativeRefundFailed",
       "inputs": []
     },
     {
@@ -1045,6 +1059,11 @@
     {
       "type": "error",
       "name": "SettlementTooHigh",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "UnexpectedNativeTransfer",
       "inputs": []
     },
     {

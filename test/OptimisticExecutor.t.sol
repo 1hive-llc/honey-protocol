@@ -14,11 +14,15 @@ contract ExecutorTestArbitrator is IOptimisticArbitrator {
     uint256 private nextDisputeId = 1;
     mapping(uint256 => uint256) private rulings;
 
-    function arbitrationCost() external pure returns (uint256) {
-        return 0;
+    error FeeAboveLimit();
+    uint256 public arbitrationCost;
+
+    function setFee(uint256 fee) external {
+        arbitrationCost = fee;
     }
 
-    function createDispute(uint8, bytes calldata, address, uint256) external returns (uint256) {
+    function createDispute(uint8, bytes calldata, address, uint256 maxFee) external returns (uint256) {
+        if (arbitrationCost > maxFee) revert FeeAboveLimit();
         return nextDisputeId++;
     }
 
@@ -34,7 +38,15 @@ contract ExecutorTestArbitrator is IOptimisticArbitrator {
     }
 }
 
+contract RefundingActionTarget {
+    function refund(uint256 amount) external payable {
+        (bool sent,) = msg.sender.call{value: amount}("");
+        require(sent);
+    }
+}
+
 contract OptimisticExecutorTest is Test {
+    receive() external payable {}
     MockERC20 token;
     ExecutorTestArbitrator arbitrator;
     OptimisticExecutor executor;
@@ -334,6 +346,50 @@ contract OptimisticExecutorTest is Test {
         (bool accepted,) = address(executor).call{value: 1 ether}("");
         assertFalse(accepted);
         assertEq(address(executor).balance, 0);
+    }
+
+    function testNativeRefundReturnsOnlyTheCurrentActionsRemainder() public {
+        RefundingActionTarget refunding = new RefundingActionTarget();
+        address[] memory targets = new address[](1);
+        targets[0] = address(refunding);
+        uint256[] memory values = new uint256[](1);
+        values[0] = 1 ether;
+        bytes[] memory calls = new bytes[](1);
+        calls[0] = abi.encodeCall(RefundingActionTarget.refund, (0.4 ether));
+        vm.prank(submitter);
+        uint256 id = executor.scheduleAction(agreementId, targets, values, calls, "refund");
+        vm.deal(address(executor), 0.2 ether);
+        vm.deal(address(this), 1 ether);
+        vm.warp(block.timestamp + CHALLENGE_DURATION);
+
+        executor.execute{value: 1 ether}(id);
+
+        assertEq(address(this).balance, 0.4 ether);
+        assertEq(address(refunding).balance, 0.6 ether);
+        assertEq(address(executor).balance, 0.2 ether);
+    }
+
+    function testFeeCapUsesSnapshottedBondsAndReturnsBondsIfFeesRise() public {
+        uint256 id = _scheduleSetValue(submitter, 41);
+        arbitrator.setFee(CHALLENGER_BOND + 1);
+        vm.prank(challenger);
+        vm.expectRevert(OptimisticExecutor.ArbitrationFeeExceedsBonds.selector);
+        executor.challengeAction(id, 0, "challenge");
+
+        arbitrator.setFee(CHALLENGER_BOND);
+        vm.prank(challenger);
+        executor.challengeAction(id, 0, "challenge");
+        arbitrator.setFee(CHALLENGER_BOND + 1);
+        vm.prank(submitter);
+        vm.expectRevert(ExecutorTestArbitrator.FeeAboveLimit.selector);
+        executor.disputeAction(id, "response", type(uint256).max);
+
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        executor.claimDefault(id);
+        assertEq(token.balanceOf(submitter), 1_000 ether);
+        assertEq(token.balanceOf(challenger), 1_000 ether);
+        assertEq(target.value(), 0);
+        _assertStatus(id, OptimisticExecutor.ActionStatus.Cancelled);
     }
 
     function testEthValueForwardingAndIncorrectValueReverts() public {

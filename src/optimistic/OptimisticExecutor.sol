@@ -32,6 +32,9 @@ contract OptimisticExecutor {
     error NotExpired();
     error CallFailed(uint256 index, bytes returndata);
     error ReentrantCall();
+    error UnexpectedNativeTransfer();
+    error NativeRefundFailed();
+    error ArbitrationFeeExceedsBonds();
 
     enum ActionStatus {
         None,
@@ -98,6 +101,7 @@ contract OptimisticExecutor {
     uint256 public nextActionId = 1;
     uint256 public nextChallengeId = 1;
     uint256 private reentrancyStatus = NOT_ENTERED;
+    bool private acceptingRefunds;
 
     mapping(uint256 agreementId => Agreement agreement) public agreements;
     mapping(uint256 actionId => Action action) private actions;
@@ -147,6 +151,10 @@ contract OptimisticExecutor {
     constructor(address initialOwner) {
         owner = initialOwner == address(0) ? msg.sender : initialOwner;
         emit OwnerChanged(address(0), owner);
+    }
+
+    receive() external payable {
+        if (!acceptingRefunds) revert UnexpectedNativeTransfer();
     }
 
     function transferOwnership(address newOwner) external onlyOwner {
@@ -285,6 +293,7 @@ contract OptimisticExecutor {
         if (block.timestamp >= action.executableAfter) revert ChallengeWindowClosed();
         if (settlementOffer > action.submitterBond) revert SettlementTooHigh();
 
+        if (action.arbitrator.arbitrationCost() > _bondFeeLimit(action)) revert ArbitrationFeeExceedsBonds();
         uint256 challengerBond = action.challengerBond;
 
         challengeId = nextChallengeId++;
@@ -344,7 +353,8 @@ contract OptimisticExecutor {
 
         bytes memory metadata =
             abi.encode(actionId, action.challengeId, action.metadataURI, challenge.evidenceURI, evidenceURI);
-        disputeId = action.arbitrator.createDispute(2, metadata, msg.sender, maxFee);
+        uint256 limit = _bondFeeLimit(action);
+        disputeId = action.arbitrator.createDispute(2, metadata, msg.sender, maxFee < limit ? maxFee : limit);
         action.arbitrator.submitEvidence(disputeId, action.submitter, bytes(evidenceURI));
         action.arbitrator.submitEvidence(disputeId, challenge.challenger, bytes(challenge.evidenceURI));
 
@@ -359,6 +369,11 @@ contract OptimisticExecutor {
         if (action.status != ActionStatus.Challenged) revert NotChallenged();
         Challenge storage challenge = _getChallenge(action.challengeId);
         if (block.timestamp < challenge.responseDeadline) revert ResponseWindowOpen();
+
+        if (action.arbitrator.arbitrationCost() > _bondFeeLimit(action)) {
+            _closeWithoutDecision(actionId, action, challenge);
+            return;
+        }
 
         action.status = ActionStatus.Rejected;
 
@@ -398,6 +413,10 @@ contract OptimisticExecutor {
         } else {
             revert InvalidRuling();
         }
+    }
+
+    function _bondFeeLimit(Action storage action) private view returns (uint256) {
+        return action.submitterBond < action.challengerBond ? action.submitterBond : action.challengerBond;
     }
 
     function _closeWithoutDecision(uint256 actionId, Action storage action, Challenge storage challenge) private {
@@ -442,9 +461,18 @@ contract OptimisticExecutor {
         action.status = ActionStatus.Executed;
         if (action.submitterBond > 0) _transferBond(action.bondToken, action.submitter, action.submitterBond);
 
+        uint256 balanceBefore = address(this).balance - msg.value;
+        acceptingRefunds = true;
         for (uint256 i = 0; i < action.targets.length; i++) {
             (bool ok, bytes memory returndata) = action.targets[i].call{value: action.values[i]}(action.calldatas[i]);
             if (!ok) revert CallFailed(i, returndata);
+        }
+
+        acceptingRefunds = false;
+        uint256 refund = address(this).balance - balanceBefore;
+        if (refund != 0) {
+            (bool refunded,) = msg.sender.call{value: refund}("");
+            if (!refunded) revert NativeRefundFailed();
         }
 
         emit ActionExecuted(actionId);

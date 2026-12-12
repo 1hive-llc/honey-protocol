@@ -944,6 +944,11 @@
     },
     {
       "type": "error",
+      "name": "ArbitrationFeeExceedsBonds",
+      "inputs": []
+    },
+    {
+      "type": "error",
       "name": "ChallengeWindowClosed",
       "inputs": []
     },

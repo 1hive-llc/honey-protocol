@@ -54,7 +54,7 @@ sortition and Classic kit behind three proxies. Their constructors initialize th
 and the implementation constructors lock initializers. The script predicts the
 core proxy address from three consecutive deployer nonces to wire the circular
 dependencies. Use a fresh dedicated signer with nonce zero and no concurrent transactions.
-A deployment has 39 signer transactions with the DAO-managed registry, or 44
+A deployment has 40 signer transactions with the DAO-managed registry, or 45
 with the optimistic registry enabled. If the broadcast stops partway, inspect
 the receipts and nonces before deciding how to proceed.
 
@@ -63,6 +63,12 @@ The script installs identity weighting, then wires the token, fee converter,
 eligibility, adapters and allowlists. The identity registry has the DAO as its
 initial owner because it requires no privileged deployment wiring. The deployer
 nominates the DAO for the other eight owned components.
+
+The script also deploys the read-only Keeper readiness guard as its final
+transaction. Save the independent dry-run manifest and the completed broadcast
+file. The [cutover procedure](../script/cutover/README.md#build-and-review)
+requires its history attestation and checker on real state before each vote
+submission and execution.
 
 1. Review every transaction and receipt from the deployer address between
    deployment and DAO acceptance. Confirm the exact deployment nonce and
@@ -80,8 +86,11 @@ nominates the DAO for the other eight owned components.
 4. The DAO enrolls the required Keepers and calls `unpause()` on the core. Verify
    that enough eligible Keepers have staked and can draw, vote and participate
    in appeals before redirecting Agreement traffic.
-5. Use the Agreement's authorized settings change to call
-   `changeSetting(adapter, false, title, content)`. Existing actions keep their
+5. Put the readiness guard immediately before
+   `changeSetting(adapter, false, title, content)` in the Agreement switch vote.
+   The combined handover option enrolls the DAO-approved Keepers and enables
+   staking in the same vote. Members re-sign the Agreement after the setting
+   changes. Existing actions keep their
    previous setting. Keep their prior arbitrator available for open cases,
    collateral returns and withdrawals. Run the post-cutover checker.
 
@@ -93,8 +102,13 @@ dispute as part of their defense. An application challenge posts its bond
 immediately and only opens arbitration if the applicant defends. The payer
 grants the adapter a Honey allowance and signs a maximum fee in the defense
 call. A failed call rolls back all case and fee changes. The payer can retry
-before the response deadline. A defense that never opens a dispute leaves the
-original default rules in place.
+before the response deadline. The executor uses the smaller of the two
+snapshotted bonds as its fee cap. The identity registry uses the smallest
+application, challenge and response bond. A quote above the cap blocks new
+challenges. If the fee rises after a challenge and remains above the cap when
+the response deadline is claimed, the case closes without forfeiting either
+side's bond or executing the action. Below the cap, the regular defaults apply.
+The defense call also honors the payer's own maximum.
 
 The Disputes core consumes the fee for Keeper compensation. A winning payer can
 recover the cost from the opponent's forfeited bond up to the amount of that
@@ -105,21 +119,26 @@ two escrow sides. Agreement funds each dispute through its own bridge.
 
 ### Read-only check
 
-Save the 18-address JSON object printed by the deployer in the private deployment
-record. Set `DISPUTES_ADDRESSES` to a private JSON object with the 18 address fields
+Save the 19-address JSON object printed by the deployer in the private deployment
+record. Set `DISPUTES_ADDRESSES` to a private JSON object with the 19 address fields
 printed by the deployer. Compare the addresses with the receipts and allow
 Foundry read access to this file and the config. Run without a signer.
 
 ```sh
+DISPUTES_CHECK_MODE=pre-handover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
+DISPUTES_CHECK_MODE=before-agreement-switch forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 DISPUTES_CHECK_MODE=pre-cutover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 DISPUTES_CHECK_MODE=post-cutover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 ```
 
-Save both checker tables with the deployment record. The pre-cutover check
+Save the checker tables with the deployment record. The pre-handover check
+expects the deployer to own the staged contracts with the DAO nominated and
+the randomness consumer unset. The pre-cutover check
 expects paused staking, untouched case and deposit counters, an empty delayed
-stake queue, no stake and the incumbent Agreement setting. The post-cutover
-check expects enabled staking, a frozen weighting strategy and the new
-Agreement setting. It allows stake and application activity. Both modes
+stake queue, no stake and the incumbent Agreement setting. The before-Agreement-switch check
+expects DAO ownership, active staking with frozen weighting and the incumbent
+setting. The post-cutover check expects enabled staking, a frozen weighting strategy and the new
+Agreement setting. It allows stake and application activity. All modes
 verify the deployment nonce, Core and Classic kit allowances to stack
 addresses, proxy implementation slots and initializer versions, ownership
 and guardian, randomness, fees and exact allowlists. The round-zero
@@ -129,8 +148,8 @@ Keeper count or policy.
 
 Verify initialization occurred in each proxy's creation transaction from
 the receipts and compare the deployed source on Sourcify. The checker
-reports observable state at the queried block. Historical deployer actions
-and the actual governance authority need receipt and permission review.
+reports observable state at the queried block. Run the separate history
+attestation against the same block and review governance permissions.
 
 `npm run test:anvil` rehearses the deploy and check functions on a loopback
 Anvil node. Separately rehearse the real token/controller, staking, appeals and
@@ -138,6 +157,16 @@ the ruling and funding outcomes in the approved environment. Include the
 dispute policies and [ruling order](dispute-rulings.md) in the vote.
 
 ### Known limitations and trust assumptions
+
+- Ineligible stake can be evicted during the staking phase. Until that phase
+  resumes, draws skip the ineligible weight while existing locks remain in
+  force. Operators should evict stale weight when staking resumes.
+- Some vendored core checks revert without a reason string to fit the deployed
+  bytecode size limit. Diagnose failures using the called operation and current
+  contract state.
+- The fork rehearsal exercises refusal and bond resolution with ruling zero.
+  It leaves decisive Agreement rulings and legacy payouts to their separate
+  operating procedures.
 
 - An unresolved dispute can leave collateral and fees locked indefinitely
   when Keepers or randomness are unavailable, or arbitration is paused.

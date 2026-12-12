@@ -16,14 +16,18 @@ contract RegistryArbitratorMock is IOptimisticArbitrator {
 
     event DisputeCreated(uint256 indexed disputeId, uint8 possibleRulings, bytes metadata);
 
-    function arbitrationCost() external pure returns (uint256) {
-        return 0;
+    error FeeAboveLimit();
+    uint256 public arbitrationCost;
+
+    function setFee(uint256 fee) external {
+        arbitrationCost = fee;
     }
 
-    function createDispute(uint8 possibleRulings, bytes calldata metadata, address, uint256)
+    function createDispute(uint8 possibleRulings, bytes calldata metadata, address, uint256 maxFee)
         external
         returns (uint256 disputeId)
     {
+        if (arbitrationCost > maxFee) revert FeeAboveLimit();
         disputeId = nextDisputeId++;
         emit DisputeCreated(disputeId, possibleRulings, metadata);
     }
@@ -171,6 +175,29 @@ contract OptimisticIdentityRegistryTest is Test {
         vm.prank(member);
         registry.finalizeExit();
         assertEq(stakeRegistry.lockedBalanceOf(member), 0);
+    }
+
+    function testFeeRiseClosesChallengeWithoutSlashingExistingMembership() public {
+        _verifyUnchallenged(member);
+        arbitrator.setFee(BOND + 1);
+        vm.prank(challenger);
+        vm.expectRevert(OptimisticIdentityRegistry.ArbitrationFeeExceedsBonds.selector);
+        registry.challengeMember(member, keccak256("challenge"));
+
+        arbitrator.setFee(BOND);
+        vm.prank(challenger);
+        uint256 id = registry.challengeMember(member, keccak256("challenge"));
+        arbitrator.setFee(BOND + 1);
+        vm.prank(member);
+        vm.expectRevert(RegistryArbitratorMock.FeeAboveLimit.selector);
+        registry.defendMember(id, keccak256("response"), type(uint256).max);
+
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        registry.claimMemberChallengeDefault(id);
+        assertTrue(registry.isVerified(member));
+        assertEq(registry.activeMemberChallengeOf(member), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
     }
 
     function testApplicationDefaultIfNobodyDefends() public {

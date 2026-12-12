@@ -35,8 +35,12 @@ available for the contracts it described.
 | Ownership | `transferOwnership` or `changeOwner` nominates a contract as pending owner. Call `acceptOwnership` from that address and index the completed ownership event separately from the nomination. |
 | Test-only contracts | `HoneyCourtMVP`, `StakeWeightStrategy` and the scaffold's `IStakeWeightStrategy` are absent from v0.2.0. Use `HoneyStakeWeightStrategy` for production sortition. |
 
-The executor accepts native currency only with `execute(actionId)` and the
-exact call value. Optimistic identities now report `Exiting` as the new final
+The executor requires the exact scheduled call value with `execute(actionId)`.
+Targets may return native currency during execution. The executor returns the
+remainder to the caller of `execute`, which must accept the refund. The
+executor and optimistic identity registry reject new challenges above the
+applicable bond cap with `ArbitrationFeeExceedsBonds`. A fee above the cap at
+default results in a neutral close. Optimistic identities now report `Exiting` as the new final
 enum value while they remain challengeable. The original status values retain
 their numbering. Sortition exposes `evictIneligibleStake(account, policyId)`
 for permissionless withdrawal of unlocked stake from an ineligible position.
