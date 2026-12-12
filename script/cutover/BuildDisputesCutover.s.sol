@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {console2} from "forge-std/console2.sol";
+import {DisputesConfig, IDisputesAgreementSettings, IDisputesRandomnessGovernance} from "../DisputesConfig.sol";
+import {KlerosCore} from "../../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
+import {SortitionModule} from "../../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
+import {KlerosAgreementAdapter} from "../../src/optimistic/KlerosAgreementAdapter.sol";
+
+interface ICutoverKernel {
+    function acl() external view returns (address);
+    function hasPermission(address who, address where, bytes32 role, bytes calldata params) external view returns (bool);
+}
+
+interface ICutoverACL {
+    function getPermissionManager(address where, bytes32 role) external view returns (address);
+}
+
+interface ICutoverVoting {
+    function kernel() external view returns (address);
+    function getAgreement() external view returns (address);
+    function getEVMScriptExecutor(bytes calldata script) external view returns (address);
+}
+
+interface ICutoverAgreement {
+    function kernel() external view returns (address);
+    function getDisputableInfo(address app) external view returns (bool activated, uint256 collateralRequirementId);
+}
+
+interface ICutoverOwned {
+    function owner() external view returns (address);
+    function pendingOwner() external view returns (address);
+    function acceptOwnership() external;
+}
+
+contract BuildDisputesCutover is DisputesConfig {
+    struct Legacy {
+        address acl;
+        address convictionVoting;
+        address decisionVoting;
+        address kernel;
+    }
+
+    struct Action {
+        address target;
+        bytes data;
+        string description;
+    }
+
+    enum Phase {
+        Handover,
+        EnableStaking,
+        SwitchAgreement
+    }
+
+    bytes32 private constant CHANGE_AGREEMENT = keccak256("CHANGE_AGREEMENT_ROLE");
+    bytes4 private constant CALLS_SCRIPT = 0x00000001;
+
+    error CutoverCheckFailed(string check);
+
+    function run() external view returns (bytes memory script) {
+        Config memory config = readConfig(vm.envString("DISPUTES_CONFIG"));
+        Deployment memory deployment =
+            abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
+        Legacy memory legacy = abi.decode(vm.parseJson(vm.readFile(vm.envString("CUTOVER_LEGACY_CONFIG"))), (Legacy));
+        Action[] memory actions;
+        bytes32 phase = keccak256(bytes(vm.envString("CUTOVER_PHASE")));
+        if (phase == keccak256("handover")) {
+            (script, actions) = build(config, deployment, legacy, Phase.Handover);
+        } else if (phase == keccak256("enable-staking")) {
+            (script, actions) = build(config, deployment, legacy, Phase.EnableStaking);
+        } else if (phase == keccak256("switch-agreement")) {
+            (script, actions) = build(config, deployment, legacy, Phase.SwitchAgreement);
+        } else {
+            revert CutoverCheckFailed("Choose a cutover phase");
+        }
+        for (uint256 i; i < actions.length; ++i) {
+            console2.log(i + 1, actions[i].description, actions[i].target);
+            console2.logBytes(actions[i].data);
+        }
+        console2.log("EVMScript");
+        console2.logBytes(script);
+        console2.log("EVMScript hash");
+        console2.logBytes32(keccak256(script));
+    }
+
+    function build(Config memory config, Deployment memory d, Legacy memory legacy, Phase phase)
+        public
+        view
+        returns (bytes memory script, Action[] memory actions)
+    {
+        _checkLegacy(config, legacy);
+        _checkNew(config, d, phase);
+        if (phase == Phase.Handover) {
+            actions = new Action[](9);
+            actions[0] = _accept(d.core, config, "Accept ownership of Disputes core");
+            actions[1] = _accept(d.sortition, config, "Accept ownership of sortition");
+            actions[2] = _accept(d.disputeKit, config, "Accept ownership of Classic dispute kit");
+            actions[3] = _accept(d.ratesConverter, config, "Accept ownership of fee converter");
+            actions[4] = _accept(d.stakeRegistry, config, "Accept ownership of StakeRegistry");
+            actions[5] = _accept(d.executor, config, "Accept ownership of optimistic executor");
+            actions[6] = _accept(d.optimisticAdapter, config, "Accept ownership of optimistic arbitrator adapter");
+            actions[7] = _accept(d.contentManager, config, "Accept ownership of content challenge manager");
+            actions[8] = Action(
+                config.rng,
+                abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)),
+                "Connect the randomness provider to sortition"
+            );
+        } else if (phase == Phase.EnableStaking) {
+            actions = new Action[](1);
+            actions[0] = Action(d.core, abi.encodeCall(KlerosCore.unpause, ()), "Enable staking in Disputes");
+        } else {
+            actions = new Action[](1);
+            actions[0] = Action(
+                config.agreement.app,
+                abi.encodeCall(
+                    IDisputesAgreementSettings.changeSetting,
+                    (d.agreementAdapter, false, config.agreement.title, config.agreement.content)
+                ),
+                "Set the Disputes adapter for new Agreement actions with the cashier disabled"
+            );
+        }
+
+        script = abi.encodePacked(CALLS_SCRIPT);
+        for (uint256 i; i < actions.length; ++i) {
+            script = bytes.concat(
+                script, abi.encodePacked(actions[i].target, uint32(actions[i].data.length), actions[i].data)
+            );
+        }
+    }
+
+    function _accept(address target, Config memory config, string memory description)
+        private
+        view
+        returns (Action memory)
+    {
+        ICutoverOwned owned = ICutoverOwned(target);
+        if (owned.owner() != config.deployer || owned.pendingOwner() != config.dao) {
+            revert CutoverCheckFailed(description);
+        }
+        return Action(target, abi.encodeCall(ICutoverOwned.acceptOwnership, ()), description);
+    }
+
+    function _checkLegacy(Config memory c, Legacy memory legacy) private view {
+        if (block.chainid != 100 || c.chainId != 100 || c.dao != legacy.decisionVoting || c.guardian != c.dao) {
+            revert CutoverCheckFailed("Gnosis DAO and guardian");
+        }
+        if (
+            ICutoverKernel(legacy.kernel).acl() != legacy.acl
+                || ICutoverAgreement(c.agreement.app).kernel() != legacy.kernel
+                || ICutoverVoting(legacy.decisionVoting).kernel() != legacy.kernel
+                || ICutoverVoting(legacy.convictionVoting).kernel() != legacy.kernel
+        ) revert CutoverCheckFailed("Kernel and ACL links");
+        if (
+            !ICutoverKernel(legacy.kernel).hasPermission(c.dao, c.agreement.app, CHANGE_AGREEMENT, "")
+                || ICutoverACL(legacy.acl).getPermissionManager(c.agreement.app, CHANGE_AGREEMENT) != c.dao
+                || ICutoverVoting(c.dao).getEVMScriptExecutor(abi.encodePacked(CALLS_SCRIPT)).code.length == 0
+        ) revert CutoverCheckFailed("Decision Voting authorization and CallsScript registration");
+        (bool cvActive,) = ICutoverAgreement(c.agreement.app).getDisputableInfo(legacy.convictionVoting);
+        (bool decisionActive,) = ICutoverAgreement(c.agreement.app).getDisputableInfo(legacy.decisionVoting);
+        if (
+            !cvActive || !decisionActive || ICutoverVoting(legacy.convictionVoting).getAgreement() != c.agreement.app
+                || ICutoverVoting(legacy.decisionVoting).getAgreement() != c.agreement.app
+        ) revert CutoverCheckFailed("Existing disputable apps");
+        IDisputesAgreementSettings agreement = IDisputesAgreementSettings(c.agreement.app);
+        uint256 settingId = agreement.getCurrentSettingId();
+        (address oldArbitrator,, string memory title, bytes memory content) = agreement.getSetting(settingId);
+        if (
+            settingId != c.agreement.previousSettingId || oldArbitrator != c.agreement.previousArbitrator
+                || oldArbitrator.code.length == 0 || keccak256(bytes(title)) != keccak256(bytes(c.agreement.title))
+                || keccak256(content) != keccak256(c.agreement.content)
+        ) revert CutoverCheckFailed("Current Agreement arbitrator and unchanged covenant");
+    }
+
+    function _checkNew(Config memory c, Deployment memory d, Phase phase) private view {
+        KlerosCore core = KlerosCore(payable(d.core));
+        SortitionModule sortition = SortitionModule(d.sortition);
+        KlerosAgreementAdapter adapter = KlerosAgreementAdapter(d.agreementAdapter);
+        if (
+            core.paused() == (phase == Phase.SwitchAgreement) || core.arbitrationPaused() || core.guardian() != c.dao
+                || address(core.pinakion()) != c.honey || address(core.sortitionModule()) != d.sortition
+                || address(sortition.core()) != d.core || address(sortition.stakeWeightStrategy()) != d.weighting
+                || (phase == Phase.SwitchAgreement
+                        ? !sortition.stakingStarted() || sortition.totalStaked() == 0
+                        : sortition.stakingStarted() || sortition.totalStaked() != 0)
+        ) revert CutoverCheckFailed("Staged core and weighting");
+        if (
+            !core.arbitrableWhitelistEnabled() || core.arbitrableWhitelistCount() != 2
+                || !core.arbitrableWhitelist(d.agreementAdapter) || !core.arbitrableWhitelist(d.optimisticAdapter)
+                || adapter.agreement() != c.agreement.app || address(adapter.core()) != d.core
+                || address(adapter.honey()) != c.honey
+                || keccak256(adapter.extraData()) != keccak256(_agreementExtraData(c))
+        ) revert CutoverCheckFailed("Agreement adapter bindings");
+        IDisputesRandomnessGovernance rng = IDisputesRandomnessGovernance(c.rng);
+        address expectedConsumer = phase == Phase.Handover ? address(0) : d.sortition;
+        if (address(sortition.rng()) != c.rng || rng.owner() != c.dao || rng.consumer() != expectedConsumer) {
+            revert CutoverCheckFailed("DAO-owned randomness provider and expected consumer");
+        }
+        if (phase != Phase.Handover) {
+            address[8] memory owned = [
+                d.core,
+                d.sortition,
+                d.disputeKit,
+                d.ratesConverter,
+                d.stakeRegistry,
+                d.executor,
+                d.optimisticAdapter,
+                d.contentManager
+            ];
+            for (uint256 i; i < owned.length; ++i) {
+                if (ICutoverOwned(owned[i]).owner() != c.dao || ICutoverOwned(owned[i]).pendingOwner() != address(0)) {
+                    revert CutoverCheckFailed("Completed DAO handover");
+                }
+            }
+        }
+    }
+}
