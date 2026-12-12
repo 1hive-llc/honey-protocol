@@ -52,7 +52,7 @@ export async function deployStack(node, directory, config, policy) {
   await node.unlock(config.deployer);
   const prefix = resolve(directory, 'broadcast', 'DeployDisputes.s.sol', String(config.chainId));
   const preDeployBlock = Number(BigInt(await node.call('eth_blockNumber')));
-  node.forge(deployScript, ['--sender', config.deployer, '--fork-block-number', String(preDeployBlock)], vars);
+  node.forge(deployScript, ['--sender', config.deployer, '--fork-block-number', String(preDeployBlock), '--no-storage-caching'], vars);
   const expectedFile = prefix + '/dry-run/run-latest.json';
   const expected = readJson(expectedFile);
   const created = expected.transactions.filter((entry) => !entry.transaction.to)
@@ -62,10 +62,12 @@ export async function deployStack(node, directory, config, policy) {
   const addresses = { optimisticIdentityRegistry: '0x' + '0'.repeat(40) };
   for (let i = 0; i < names.length; i++) addresses[names[i]] = created[i].contractAddress;
   writeJson(addressesFile, addresses);
+  // Complete both independent simulations before writing synthetic CREATEs
+  // to Anvil. Its upstream fork can expose newer local code on historical reads.
+  const rederived = rederiveDeployment({url: node.endpoint, configFile, config, preDeployBlock});
   node.forge(deployScript, ['--sender', config.deployer, '--unlocked', '--broadcast'], vars);
   const broadcastFile = prefix + '/run-latest.json';
   const broadcast = readJson(broadcastFile);
-  const rederived = rederiveDeployment({url: node.endpoint, configFile, config, preDeployBlock});
   const scan = async (height) => {
     let throughBlock = height;
     if (throughBlock === undefined) {

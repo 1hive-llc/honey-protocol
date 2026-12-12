@@ -54,7 +54,8 @@ export function rederiveDeployment({url, configFile, config, preDeployBlock}) {
     execFileSync('forge', [
       'script', 'script/DeployDisputes.s.sol:DeployDisputes', '--rpc-url', url,
       '--fork-block-number', String(preDeployBlock), '--sender', config.deployer, '--compute-units-per-second', '100',
-    ], {env: {...process.env, DISPUTES_CONFIG: resolve(configFile), FOUNDRY_BROADCAST: output}, timeout: 240_000});
+      '--no-storage-caching',
+    ], {encoding: 'utf8', env: {...process.env, DISPUTES_CONFIG: resolve(configFile), FOUNDRY_BROADCAST: output}, timeout: 240_000});
     return JSON.parse(readFileSync(resolve(output, 'DeployDisputes.s.sol', String(config.chainId), 'dry-run/run-latest.json'), 'utf8'));
   } finally {
     rmSync(output, {recursive: true, force: true});
