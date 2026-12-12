@@ -287,7 +287,7 @@ contract StakeRegistryTest is Test {
         assertEq(registry.contextManager(StakeContext.REGISTRY_RESPONSE_BOND), address(0));
     }
 
-    function testManagerChangeKeepsOldLocksWithCreatorAndEnablesRecovery() public {
+    function testManagerChangeKeepsOldLocksWithTheirCreator() public {
         _deposit(user, 30 ether);
         vm.prank(manager);
         registry.allocate(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
@@ -302,12 +302,10 @@ contract StakeRegistryTest is Test {
         vm.prank(replacement);
         vm.expectRevert(StakeRegistry.NotManager.selector);
         registry.release(user, StakeContext.IDENTITY_BOND, lockA, 1 ether);
-        vm.prank(user);
-        vm.expectRevert(StakeRegistry.RecoveryNotReady.selector);
-        registry.releaseRetiredLock(StakeContext.IDENTITY_BOND, lockA);
-        vm.warp(block.timestamp + registry.MANAGER_CHANGE_DELAY());
-        vm.prank(user);
-        registry.releaseRetiredLock(StakeContext.IDENTITY_BOND, lockA);
+        vm.warp(block.timestamp + 2 * registry.MANAGER_CHANGE_DELAY());
+        assertEq(registry.withdrawableBalanceOf(user), 20 ether);
+        vm.prank(manager);
+        registry.release(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
         assertEq(registry.withdrawableBalanceOf(user), 30 ether);
     }
 

@@ -25,7 +25,6 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
     error InvalidRecipient();
     error LockNotApproved();
     error ManagerChangeNotReady();
-    error RecoveryNotReady();
 
     uint64 public constant MANAGER_CHANGE_DELAY = 2 days;
 
@@ -45,7 +44,6 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
 
     mapping(bytes32 context => address manager) public contextManager;
     mapping(bytes32 context => ManagerChange) public pendingManager;
-    mapping(bytes32 context => mapping(address manager => uint64 availableAt)) public recoveryAvailableAt;
     mapping(address => bool) public depositors;
     mapping(address account => mapping(bytes32 context => mapping(address manager => uint256))) public managerAllowance;
 
@@ -122,25 +120,11 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
         emit ManagerApproved(msg.sender, context, manager, amount);
     }
 
-    /// @notice Recovers a lock from a replaced manager, after its settlement grace period.
-    function releaseRetiredLock(bytes32 context, bytes32 lockId) external nonReentrant {
-        address manager = lockManager[msg.sender][context][lockId];
-        uint64 availableAt = recoveryAvailableAt[context][manager];
-        if (manager == address(0) || availableAt == 0 || block.timestamp < availableAt) revert RecoveryNotReady();
-        uint256 amount = _locks[msg.sender][context][lockId];
-        _decreaseLock(msg.sender, context, lockId, amount);
-        emit Released(msg.sender, context, lockId, amount);
-    }
-
     function _setManager(bytes32 context, address manager) private {
         address previous = contextManager[context];
         if (previous == manager) return;
         if (previous == address(0)) ++managerContextCount;
         else if (manager == address(0)) --managerContextCount;
-        if (previous != address(0)) {
-            recoveryAvailableAt[context][previous] = uint64(block.timestamp) + MANAGER_CHANGE_DELAY;
-        }
-        delete recoveryAvailableAt[context][manager];
         contextManager[context] = manager;
         emit ManagerSet(context, manager);
     }
