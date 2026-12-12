@@ -50,7 +50,7 @@ must authorize the new manager as a dispute requester.
 | Additional variable | Use |
 | --- | --- |
 | `STAKE_REGISTRY` | Existing registry whose token and DAO owner must match the inputs. |
-| `CONTENT_CHALLENGE_ARBITRATOR` | Existing optimistic arbitrator adapter for new challenges. |
+| `CONTENT_CHALLENGE_ARBITRATOR` | Existing optimistic arbitrator adapter with the per-dispute payer and fee-limit interface. |
 
 ## Funding and claims
 
