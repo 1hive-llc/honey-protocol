@@ -70,6 +70,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
     error InvalidRuling();
     error ExitWindowOpen();
     error ActiveChallenge();
+    error ChallengedIdentityOnly();
 
     IStakeRegistry public immutable stakeRegistry;
     IOptimisticArbitrator public immutable arbitrator;
@@ -227,6 +228,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
 
     function defendApplication(uint256 applicationId, bytes32 evidenceHash) external {
         Application storage application = applications[applicationId];
+        if (msg.sender != application.account) revert ChallengedIdentityOnly();
         if (application.status != ApplicationStatus.Challenged) revert InvalidStatus();
         if (block.timestamp >= application.responseDeadline) revert ResponseWindowClosed();
         if (application.defender != address(0)) revert InvalidStatus();
@@ -284,7 +286,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
                 application.challenger,
                 StakeContext.REGISTRY_CHALLENGE_BOND,
                 _applicationChallengeLockId(applicationId),
-                application.defender,
+                application.account,
                 challengeBond
             );
             emit ApplicationFinalized(applicationId, application.account);
@@ -328,6 +330,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
 
     function defendMember(uint256 challengeId, bytes32 evidenceHash) external returns (uint256 disputeId) {
         MemberChallenge storage memberChallenge = memberChallenges[challengeId];
+        if (msg.sender != memberChallenge.member) revert ChallengedIdentityOnly();
         if (memberChallenge.status != MemberChallengeStatus.PendingResponse) revert InvalidStatus();
         if (block.timestamp >= memberChallenge.responseDeadline) revert ResponseWindowClosed();
 
@@ -337,8 +340,6 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
             stakeRegistry.allocate(
                 msg.sender, StakeContext.REGISTRY_RESPONSE_BOND, _memberResponseLockId(challengeId), responseBond
             );
-        } else if (msg.sender != memberChallenge.defender) {
-            revert InvalidStatus();
         }
         memberChallenge.status = MemberChallengeStatus.Disputed;
         try arbitrator.createDispute(
@@ -385,7 +386,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
                 memberChallenge.challenger,
                 StakeContext.REGISTRY_CHALLENGE_BOND,
                 _memberChallengeLockId(challengeId),
-                memberChallenge.defender,
+                memberChallenge.member,
                 challengeBond
             );
             emit MemberChallengeResolved(challengeId, memberChallenge.member, ruling);

@@ -89,13 +89,16 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(stakeRegistry.withdrawableBalanceOf(applicant), 90 ether);
     }
 
-    function testChallengedApplicationCanBeDefendedByAnyoneAndApplicantWinVerifies() public {
+    function testApplicantDefendsAndReceivesLosingChallengeBond() public {
         uint256 applicationId = _apply(applicant, "proof");
 
         vm.prank(challenger);
         uint256 disputeId = registry.challengeApplication(applicationId, keccak256("low-passport"));
 
         vm.prank(defender);
+        vm.expectRevert(OptimisticIdentityRegistry.ChallengedIdentityOnly.selector);
+        registry.defendApplication(applicationId, keccak256("supporting-proof"));
+        vm.prank(applicant);
         registry.defendApplication(applicationId, keccak256("supporting-proof"));
 
         arbitrator.rule(disputeId, 1);
@@ -103,9 +106,9 @@ contract OptimisticIdentityRegistryTest is Test {
 
         assertTrue(registry.isVerified(applicant));
         assertEq(stakeRegistry.lockedBalanceOf(applicant, StakeContext.IDENTITY_BOND), BOND);
-        assertEq(stakeRegistry.lockedBalanceOf(defender, StakeContext.REGISTRY_RESPONSE_BOND), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(applicant, StakeContext.REGISTRY_RESPONSE_BOND), 0);
         assertEq(stakeRegistry.lockedBalanceOf(challenger, StakeContext.REGISTRY_CHALLENGE_BOND), 0);
-        assertEq(token.balanceOf(defender), 10 ether); // defender received slashed challenge bond externally
+        assertEq(token.balanceOf(applicant), 10 ether);
         assertEq(stakeRegistry.totalBalanceOf(challenger), 90 ether);
     }
 
@@ -115,7 +118,7 @@ contract OptimisticIdentityRegistryTest is Test {
         vm.prank(challenger);
         uint256 disputeId = registry.challengeApplication(applicationId, keccak256("bad-proof"));
 
-        vm.prank(defender);
+        vm.prank(applicant);
         registry.defendApplication(applicationId, keccak256("weak-defense"));
 
         arbitrator.rule(disputeId, 2);
@@ -123,8 +126,7 @@ contract OptimisticIdentityRegistryTest is Test {
 
         assertFalse(registry.isVerified(applicant));
         assertEq(uint256(registry.statusOf(applicant)), uint256(IIdentityRegistry.IdentityStatus.Revoked));
-        assertEq(stakeRegistry.totalBalanceOf(applicant), 90 ether);
-        assertEq(stakeRegistry.totalBalanceOf(defender), 90 ether);
+        assertEq(stakeRegistry.totalBalanceOf(applicant), 80 ether);
         assertEq(stakeRegistry.totalBalanceOf(challenger), 100 ether);
         assertEq(token.balanceOf(challenger), 20 ether);
     }
@@ -194,13 +196,16 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(token.balanceOf(challenger), 10 ether);
     }
 
-    function testMemberChallengeCanBeDefendedByAnyoneAndMemberWinKeepsVerification() public {
+    function testMemberDefendsAndReceivesLosingChallengeBond() public {
         _verifyUnchallenged(member);
 
         vm.prank(challenger);
         uint256 challengeId = registry.challengeMember(member, keccak256("member-suspicious"));
 
         vm.prank(defender);
+        vm.expectRevert(OptimisticIdentityRegistry.ChallengedIdentityOnly.selector);
+        registry.defendMember(challengeId, keccak256("member-defense"));
+        vm.prank(member);
         uint256 disputeId = registry.defendMember(challengeId, keccak256("member-defense"));
 
         arbitrator.rule(disputeId, 1);
@@ -209,7 +214,7 @@ contract OptimisticIdentityRegistryTest is Test {
         assertTrue(registry.isVerified(member));
         assertEq(registry.activeMemberChallengeOf(member), 0);
         assertEq(stakeRegistry.lockedBalanceOf(member, StakeContext.IDENTITY_BOND), BOND);
-        assertEq(token.balanceOf(defender), 10 ether);
+        assertEq(token.balanceOf(member), 10 ether);
     }
 
     function testMemberChallengeDefaultRemovesAndSlashesIdentityBond() public {
