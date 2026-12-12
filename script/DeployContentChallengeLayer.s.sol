@@ -58,10 +58,10 @@ contract DeployContentChallengeLayer is Script {
         vm.startBroadcast(deployer);
         arbitrator = new KlerosOptimisticArbitratorAdapter(core, token, extraData, uint64(finalityDelay), deployer);
         registry = new StakeRegistry(token, deployer);
-        adapter = new HoneyApproveAndCallAdapter(token, registry);
         manager = new ContentChallengeManager(
             registry, arbitrator, treasury, fundingTarget, uint64(responseDuration), deployer
         );
+        adapter = new HoneyApproveAndCallAdapter(token, registry, manager);
         arbitrator.setDisputeRequester(address(manager), true);
         registry.setDepositor(address(adapter), true);
         registry.setManager(StakeContext.CONTENT_CHALLENGE, address(manager));

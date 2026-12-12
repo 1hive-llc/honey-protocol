@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "../src/token/IERC20.sol";
 import {SafeERC20} from "../src/token/SafeERC20.sol";
+import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
 import {MockMiniMeHoney} from "../src/mocks/MockMiniMeHoney.sol";
 import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdapter.sol";
@@ -161,7 +162,8 @@ contract StakeRegistryTest is Test {
     function testApproveAndCallAdapterDepositsInOneTransaction() public {
         MockMiniMeHoney hny = new MockMiniMeHoney("Honey", "HNY");
         StakeRegistry miniMeRegistry = new StakeRegistry(hny, owner);
-        HoneyApproveAndCallAdapter adapter = new HoneyApproveAndCallAdapter(hny, miniMeRegistry);
+        HoneyApproveAndCallAdapter adapter =
+            new HoneyApproveAndCallAdapter(hny, miniMeRegistry, ContentChallengeManager(address(0)));
 
         vm.prank(owner);
         miniMeRegistry.setDepositor(address(adapter), true);

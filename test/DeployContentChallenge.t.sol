@@ -172,10 +172,10 @@ contract DeployContentChallengeTest is Test {
         token.mint(challenger, FUNDING_TARGET);
         HoneyApproveAndCallAdapter.OpenContentChallengeIntent memory payload =
             HoneyApproveAndCallAdapter.OpenContentChallengeIntent({
-                manager: manager,
                 contentId: keccak256("synthetic content"),
                 localCaseIdHash: keccak256("synthetic case"),
                 respondent: makeAddr("respondent"),
+                maxLockAmount: FUNDING_TARGET,
                 evidenceURI: "ipfs://synthetic-evidence"
             });
         bytes memory intent = abi.encode(HoneyApproveAndCallAdapter.Intent.OpenContentChallenge, abi.encode(payload));

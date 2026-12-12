@@ -167,7 +167,7 @@ contract DeployDisputes is DisputesConfig {
             config.deployer
         );
         d.contentManager = address(content);
-        d.approveAndCallAdapter = address(new HoneyApproveAndCallAdapter(honey, ledger));
+        d.approveAndCallAdapter = address(new HoneyApproveAndCallAdapter(honey, ledger, content));
         content.setIntentExecutor(d.approveAndCallAdapter, true);
         ledger.setDepositor(d.approveAndCallAdapter, true);
         ledger.setManager(StakeContext.CONTENT_CHALLENGE, d.contentManager);

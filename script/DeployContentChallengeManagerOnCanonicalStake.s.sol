@@ -39,10 +39,10 @@ contract DeployContentChallengeManagerOnCanonicalStake is Script {
         if (fundingTarget == 0) revert ZeroFundingTarget();
 
         vm.startBroadcast(deployer);
-        adapter = new HoneyApproveAndCallAdapter(token, registry);
         manager = new ContentChallengeManager(
             registry, arbitrator, treasury, fundingTarget, uint64(responseDuration), deployer
         );
+        adapter = new HoneyApproveAndCallAdapter(token, registry, manager);
         manager.setIntentExecutor(address(adapter), true);
         manager.transferOwnership(managerOwner);
         vm.stopBroadcast();

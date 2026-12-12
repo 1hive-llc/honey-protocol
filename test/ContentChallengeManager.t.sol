@@ -213,10 +213,10 @@ contract ContentChallengeManagerTest is Test {
                 HoneyApproveAndCallAdapter.Intent.OpenContentChallenge,
                 abi.encode(
                     HoneyApproveAndCallAdapter.OpenContentChallengeIntent({
-                        manager: miniMeManager,
                         contentId: CONTENT_ID,
                         localCaseIdHash: CASE_HASH,
                         respondent: respondent,
+                        maxLockAmount: TARGET,
                         evidenceURI: "ipfs://challenge"
                     })
                 )
@@ -237,6 +237,36 @@ contract ContentChallengeManagerTest is Test {
         assertEq(removeFunded, TARGET);
         assertEq(miniMeRegistry.withdrawableBalanceOf(challenger), 0);
         assertEq(hny.balanceOf(address(miniMeManager)), TARGET);
+    }
+
+    function testApproveAndCallRespectsSignedMaximumAfterTargetChanges() public {
+        (
+            MockMiniMeHoney hny,
+            StakeRegistry miniMeRegistry,
+            ContentChallengeManager miniMeManager,
+            HoneyApproveAndCallAdapter adapter
+        ) = _miniMeChallengeStack();
+        hny.mint(challenger, 2 * TARGET);
+        vm.prank(owner);
+        miniMeManager.setConfig(arbitrator, treasury, 2 * TARGET, RESPONSE_DURATION);
+
+        HoneyApproveAndCallAdapter.OpenContentChallengeIntent memory intent =
+            HoneyApproveAndCallAdapter.OpenContentChallengeIntent(
+                CONTENT_ID, CASE_HASH, respondent, TARGET, "ipfs://challenge"
+            );
+        vm.startPrank(challenger);
+        miniMeRegistry.approveManager(StakeContext.CONTENT_CHALLENGE, address(miniMeManager), 2 * TARGET);
+        vm.expectRevert(
+            abi.encodeWithSelector(HoneyApproveAndCallAdapter.LockLimitExceeded.selector, 2 * TARGET, TARGET)
+        );
+        hny.approveAndCall(
+            address(adapter),
+            TARGET,
+            abi.encode(HoneyApproveAndCallAdapter.Intent.OpenContentChallenge, abi.encode(intent))
+        );
+        vm.stopPrank();
+        assertEq(hny.balanceOf(challenger), 2 * TARGET);
+        assertEq(miniMeManager.nextChallengeId(), 1);
     }
 
     function testApproveAndCallFundsRestoreWithShortfallDeposit() public {
@@ -267,10 +297,7 @@ contract ContentChallengeManagerTest is Test {
                 HoneyApproveAndCallAdapter.Intent.FundContentChallengeRestore,
                 abi.encode(
                     HoneyApproveAndCallAdapter.FundContentChallengeRestoreIntent({
-                        manager: miniMeManager,
-                        challengeId: 1,
-                        contributionAmount: TARGET,
-                        evidenceURI: "ipfs://restore"
+                        challengeId: 1, contributionAmount: TARGET, evidenceURI: "ipfs://restore"
                     })
                 )
             )
@@ -400,7 +427,7 @@ contract ContentChallengeManagerTest is Test {
         ContentArbitratorMock miniMeArbitrator = new ContentArbitratorMock(COST);
         miniMeManager =
             new ContentChallengeManager(miniMeRegistry, miniMeArbitrator, treasury, TARGET, RESPONSE_DURATION, owner);
-        adapter = new HoneyApproveAndCallAdapter(hny, miniMeRegistry);
+        adapter = new HoneyApproveAndCallAdapter(hny, miniMeRegistry, miniMeManager);
 
         vm.startPrank(owner);
         miniMeRegistry.setManager(StakeContext.CONTENT_CHALLENGE, address(miniMeManager));

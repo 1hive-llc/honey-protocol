@@ -227,6 +227,7 @@ contract CheckDisputes is DisputesConfig {
             "Exact StakeRegistry depositors and token adapter links",
             ledger.depositorCount() == 1 && ledger.depositors(d.approveAndCallAdapter)
                 && address(intents.honey()) == c.honey && address(intents.stakeRegistry()) == d.stakeRegistry
+                && address(intents.manager()) == d.contentManager
         );
     }
 

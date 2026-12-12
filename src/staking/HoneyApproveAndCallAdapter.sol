@@ -19,15 +19,14 @@ contract HoneyApproveAndCallAdapter is IApproveAndCallFallBack, ReentrancyGuard 
     }
 
     struct OpenContentChallengeIntent {
-        ContentChallengeManager manager;
         bytes32 contentId;
         bytes32 localCaseIdHash;
         address respondent;
+        uint256 maxLockAmount;
         string evidenceURI;
     }
 
     struct FundContentChallengeRestoreIntent {
-        ContentChallengeManager manager;
         uint256 challengeId;
         uint256 contributionAmount;
         string evidenceURI;
@@ -37,15 +36,20 @@ contract HoneyApproveAndCallAdapter is IApproveAndCallFallBack, ReentrancyGuard 
     error InvalidAmount();
     error InvalidIntent();
     error TransferFailed();
+    error LockLimitExceeded(uint256 required, uint256 allowed);
 
     IERC20 public immutable honey;
     IStakeRegistry public immutable stakeRegistry;
+    ContentChallengeManager public immutable manager;
 
     event HoneyIntentExecuted(address indexed account, Intent indexed intent, uint256 amount, bytes data);
 
-    constructor(IERC20 honey_, IStakeRegistry stakeRegistry_) {
+    constructor(IERC20 honey_, IStakeRegistry stakeRegistry_, ContentChallengeManager manager_) {
+        if (stakeRegistry_.stakeToken() != honey_) revert InvalidToken();
+        if (address(manager_) != address(0) && manager_.stakeRegistry() != stakeRegistry_) revert InvalidIntent();
         honey = honey_;
         stakeRegistry = stakeRegistry_;
+        manager = manager_;
     }
 
     function receiveApproval(address from, uint256 amount, address token, bytes calldata data)
@@ -68,20 +72,18 @@ contract HoneyApproveAndCallAdapter is IApproveAndCallFallBack, ReentrancyGuard 
         if (intent == Intent.DepositOnly) {
             // Deposit was the full user intent.
         } else if (intent == Intent.OpenContentChallenge) {
+            if (address(manager) == address(0)) revert InvalidIntent();
             OpenContentChallengeIntent memory openIntent = abi.decode(payload, (OpenContentChallengeIntent));
-            openIntent.manager
-                .openChallengeFor(
-                    from,
-                    openIntent.contentId,
-                    openIntent.localCaseIdHash,
-                    openIntent.respondent,
-                    openIntent.evidenceURI
-                );
+            uint256 target = manager.sideFundingTarget();
+            if (target > openIntent.maxLockAmount) revert LockLimitExceeded(target, openIntent.maxLockAmount);
+            manager.openChallengeFor(
+                from, openIntent.contentId, openIntent.localCaseIdHash, openIntent.respondent, openIntent.evidenceURI
+            );
         } else if (intent == Intent.FundContentChallengeRestore) {
+            if (address(manager) == address(0)) revert InvalidIntent();
             FundContentChallengeRestoreIntent memory fundIntent =
                 abi.decode(payload, (FundContentChallengeRestoreIntent));
-            fundIntent.manager
-                .fundRestoreFor(fundIntent.challengeId, from, fundIntent.contributionAmount, fundIntent.evidenceURI);
+            manager.fundRestoreFor(fundIntent.challengeId, from, fundIntent.contributionAmount, fundIntent.evidenceURI);
         } else {
             revert InvalidIntent();
         }
