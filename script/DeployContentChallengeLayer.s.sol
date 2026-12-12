@@ -56,18 +56,19 @@ contract DeployContentChallengeLayer is Script {
         if (fundingTarget == 0) revert ZeroFundingTarget();
 
         vm.startBroadcast(key);
-        arbitrator =
-            new KlerosOptimisticArbitratorAdapter(core, token, extraData, uint64(finalityDelay), arbitratorOwner);
+        arbitrator = new KlerosOptimisticArbitratorAdapter(core, token, extraData, uint64(finalityDelay), deployer);
         registry = new StakeRegistry(token, deployer);
         adapter = new HoneyApproveAndCallAdapter(token, registry);
         manager = new ContentChallengeManager(
             registry, arbitrator, treasury, fundingTarget, uint64(responseDuration), deployer
         );
+        arbitrator.setDisputeRequester(address(manager), true);
         registry.setManager(address(adapter), true);
         registry.setManager(address(manager), true);
         manager.setIntentExecutor(address(adapter), true);
         registry.transferOwnership(registryOwner);
         manager.transferOwnership(managerOwner);
+        arbitrator.transferOwnership(arbitratorOwner);
         vm.stopBroadcast();
     }
 }

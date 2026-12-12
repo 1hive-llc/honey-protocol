@@ -42,9 +42,13 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
         ratesConverter.changeCurrencyRates(KlerosIERC20(address(bondToken)), uint64(0.01 ether), 18);
         vm.prank(owner);
         core.changeAcceptedFeeTokens(KlerosIERC20(address(bondToken)), true);
-        bondToken.mint(address(adapter), 100 ether);
 
         executor = new OptimisticExecutor(owner);
+        vm.prank(owner);
+        adapter.setDisputeRequester(address(executor), true);
+        bondToken.mint(address(this), 100 ether);
+        bondToken.approve(address(adapter), 100 ether);
+        adapter.fundFeePot(100 ether);
         target = new MockTarget();
 
         vm.prank(owner);
@@ -72,6 +76,27 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
         vm.warp(block.timestamp + 1 days + 1);
         executor.execute(actionId);
         assertEq(target.value(), 42);
+    }
+
+    function testFeePotIsObservableAndUsableByExecutor() public {
+        uint256 startingBalance = adapter.feePotBalance();
+        assertEq(startingBalance, 100 ether);
+        uint256 fee = adapter.arbitrationCost();
+        _scheduleChallengeAndDispute();
+        assertEq(adapter.feePotBalance(), startingBalance - fee);
+    }
+
+    function testUnavailableArbitrationRefundsTimelyDefense() public {
+        uint256 balance = adapter.feePotBalance();
+        vm.prank(owner);
+        adapter.withdrawFeeToken(owner, balance);
+        uint256 actionId = _scheduleChallengeAndDispute();
+        assertTrue(executor.disputeRequested(actionId));
+        vm.warp(block.timestamp + 1 days);
+        executor.claimDefault(actionId);
+        assertEq(bondToken.balanceOf(submitter), 100 ether);
+        assertEq(bondToken.balanceOf(challenger), 100 ether);
+        assertEq(target.value(), 0);
     }
 
     function _scheduleChallengeAndDispute() internal returns (uint256 actionId) {

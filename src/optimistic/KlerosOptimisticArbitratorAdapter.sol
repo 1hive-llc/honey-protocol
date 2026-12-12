@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IOptimisticArbitrator} from "./IOptimisticArbitrator.sol";
+import {SafeERC20} from "../token/SafeERC20.sol";
 import {IERC20} from "../token/IERC20.sol";
 
 interface IKlerosCoreForOptimisticAdapter {
@@ -16,7 +17,10 @@ interface IKlerosCoreForOptimisticAdapter {
 /// relies on native Kleros court hierarchy for automation-to-human escalation and only releases an
 /// automation-court ruling after `openRulingFinalityDelay`.
 contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
+    using SafeERC20 for IERC20;
+
     error OwnerOnly();
+    error RequesterOnly();
     error CoreOnly();
     error FeeFundingTooLow(uint256 required, uint256 available);
     error ZeroAddress();
@@ -30,6 +34,8 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
         uint64 openRuledAt;
     }
 
+    event RequesterSet(address indexed requester, bool allowed);
+    event FeePotFunded(address indexed funder, address indexed token, uint256 amount);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
     event ExtraDataChanged(bytes automationCourtExtraData);
     event FeeTokenChanged(IERC20 indexed feeToken);
@@ -48,6 +54,9 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
     bytes public automationCourtExtraData;
     uint64 public openRulingFinalityDelay;
     uint256 public nextLocalDisputeId;
+
+    mapping(address requester => bool allowed) public disputeRequesters;
+    uint256 public disputeRequesterCount;
 
     mapping(uint256 localDisputeId => DisputeLink link) public disputes;
     mapping(uint256 klerosDisputeId => uint256 localDisputeId) public localDisputeByKlerosDispute;
@@ -105,13 +114,34 @@ contract KlerosOptimisticArbitratorAdapter is IOptimisticArbitrator {
         feeToken.transfer(recipient, amount);
     }
 
+    function setDisputeRequester(address requester, bool allowed) external onlyOwner {
+        if (allowed && requester.code.length == 0) revert RequesterOnly();
+        if (disputeRequesters[requester] == allowed) return;
+        disputeRequesters[requester] = allowed;
+        if (allowed) ++disputeRequesterCount;
+        else --disputeRequesterCount;
+        emit RequesterSet(requester, allowed);
+    }
+
+    function feePotBalance() public view returns (uint256) {
+        return feeToken.balanceOf(address(this));
+    }
+
+    function fundFeePot(uint256 amount) external {
+        IERC20 token = feeToken;
+        uint256 beforeBalance = token.balanceOf(address(this));
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        emit FeePotFunded(msg.sender, address(token), token.balanceOf(address(this)) - beforeBalance);
+    }
+
     function arbitrationCost() public view returns (uint256) {
         return klerosCore.arbitrationCost(automationCourtExtraData, feeToken);
     }
 
     function createDispute(uint8 numberOfChoices, bytes calldata metadata) external returns (uint256 localDisputeId) {
+        if (!disputeRequesters[msg.sender]) revert RequesterOnly();
         uint256 cost = arbitrationCost();
-        uint256 balance = feeToken.balanceOf(address(this));
+        uint256 balance = feePotBalance();
         if (balance < cost) revert FeeFundingTooLow(cost, balance);
         if (!feeToken.approve(address(klerosCore), cost)) revert FeeApprovalFailed();
 

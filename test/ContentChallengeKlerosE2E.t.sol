@@ -46,6 +46,7 @@ contract ContentChallengeKlerosE2ETest is KlerosCore_TestBase {
         ratesConverter.changeCurrencyRates(KlerosIERC20(address(hny)), uint64(0.01 ether), 18);
         core.changeAcceptedFeeTokens(KlerosIERC20(address(hny)), true);
         stakeRegistry.setManager(address(manager), true);
+        adapter.setDisputeRequester(address(manager), true);
         vm.stopPrank();
 
         _fundAndDeposit(challenger, 1_000 ether);
