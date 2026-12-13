@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -9,9 +9,11 @@ const ZERO = '0x' + '0'.repeat(40);
 const HEX = /^0x(?:[0-9a-f]{2})*$/i;
 const HASH = /^0x[0-9a-f]{64}$/i;
 const ADDRESS = /^0x[0-9a-f]{40}$/i;
+const QUANTITY = /^0x[0-9a-f]+$/i;
 const IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 const ADMIN_SLOT = '0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103';
 const BEACON_SLOT = '0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50';
+const DISPUTES_SLOT = '0x0000000000000000000000000000000000000000000000000000000000000007';
 const VALID_MODES = new Set(['pre-setup', 'pre-cutover', 'before-agreement-switch', 'post-cutover']);
 
 const ADDRESS_KEYS = [
@@ -57,7 +59,84 @@ const wordHex = (value) => {
   return BigInt(value).toString(16).padStart(64, '0');
 };
 const topicAddress = (word) => '0x' + word.slice(26).toLowerCase();
+const compareBigInt = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const requireThat = (condition, reason) => { if (!condition) throw new Error(reason); };
+
+function canonicalAbiType(param) {
+  if (param.type.startsWith('tuple')) {
+    return '(' + param.components.map(canonicalAbiType).join(',') + ')' + param.type.slice(5);
+  }
+  return param.type;
+}
+
+export function abiEventSignature(artifactsDir, artifactPath, eventName) {
+  const artifact = JSON.parse(readFileSync(resolve(artifactsDir, artifactPath), 'utf8'));
+  const matches = (artifact.abi ?? []).filter((item) => item.type === 'event' && item.name === eventName);
+  requireThat(matches.length === 1, `Expected unique event ${eventName} in ${artifactPath}, found ${matches.length}`);
+  return `${eventName}(${matches[0].inputs.map(canonicalAbiType).join(',')})`;
+}
+
+export const PRIVILEGED_EVENT_SPEC = {
+  upgrade: [
+    ['coreImplementation', 'Upgraded'],
+    ['coreImplementation', 'Initialized'],
+  ],
+  ownershipStarted: [
+    ['coreImplementation', 'OwnershipTransferStarted'],
+  ],
+  ownershipChanged: [
+    ['coreImplementation', 'OwnershipTransferred'],
+    ['identityRegistry', 'OwnerChanged'],
+  ],
+  role: [
+    ['coreImplementation', 'CourtCreated'],
+    ['coreImplementation', 'CourtModified'],
+    ['coreImplementation', 'DisputeKitCreated'],
+    ['coreImplementation', 'DisputeKitEnabled'],
+    ['coreImplementation', 'Paused'],
+    ['coreImplementation', 'Unpaused'],
+    ['coreImplementation', 'ArbitrationPaused'],
+    ['coreImplementation', 'ArbitrationUnpaused'],
+    ['coreImplementation', 'ArbitrableWhitelistChanged'],
+    ['coreImplementation', 'AcceptedFeeToken'],
+    ['sortitionImplementation', 'StakeWeightStrategyChanged'],
+    ['disputeKitImplementation', 'NextRoundSettingsChanged'],
+    ['ratesConverter', 'NewCurrencyRate'],
+    ['stakeRegistry', 'ManagerSet'],
+    ['stakeRegistry', 'ManagerChangeScheduled'],
+    ['stakeRegistry', 'DepositorSet'],
+    ['executor', 'AgreementCreated'],
+    ['executor', 'AgreementUpdated'],
+    ['optimisticAdapter', 'RequesterSet'],
+    ['contentManager', 'ConfigChanged'],
+    ['contentManager', 'IntentExecutorSet'],
+    ['identityRegistry', 'IdentityVerified'],
+    ['identityRegistry', 'AccountLinked'],
+    ['identityRegistry', 'IdentityRevoked'],
+  ],
+};
+
+export function buildEventTopics(artifactsDir = 'out') {
+  const fromAbi = (role, name) => topic(abiEventSignature(artifactsDir, ARTIFACT_PATHS[role], name));
+  const identityVerified = fromAbi('identityRegistry', 'IdentityVerified');
+  const accountLinked = fromAbi('identityRegistry', 'AccountLinked');
+  const identityRevoked = fromAbi('identityRegistry', 'IdentityRevoked');
+  return {
+    upgradeTopics: new Set([
+      ...PRIVILEGED_EVENT_SPEC.upgrade.map(([role, name]) => fromAbi(role, name)),
+      topic('AdminChanged(address,address)'),
+      topic('BeaconUpgraded(address)'),
+    ]),
+    ownershipStartedTopic: fromAbi('coreImplementation', 'OwnershipTransferStarted'),
+    ownershipChangedTopics: new Set(PRIVILEGED_EVENT_SPEC.ownershipChanged.map(([role, name]) => fromAbi(role, name))),
+    identityVerifiedTopic: identityVerified,
+    accountLinkedTopic: accountLinked,
+    identityRevokedTopic: identityRevoked,
+    roleTopics: new Set(PRIVILEGED_EVENT_SPEC.role.map(([role, name]) => fromAbi(role, name))),
+    executeVoteTopic: topic('ExecuteVote(uint256)'),
+    approvalTopic: topic(abiEventSignature(artifactsDir, 'MockMiniMeHoney.sol/MockMiniMeHoney.json', 'Approval')),
+  };
+}
 
 export function expectedCreations(useOptimisticIdentityRegistry) {
   return [
@@ -69,7 +148,127 @@ export function expectedCreations(useOptimisticIdentityRegistry) {
   ];
 }
 
-export function contextHash(config, addresses, policy, startNonce, mode) {
+export function configDigest(config) {
+  const agreementHash = cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(address,bytes,address,uint256,string)',
+      lower(config.agreement.app),
+      lower(config.agreement.content),
+      lower(config.agreement.previousArbitrator),
+      String(BigInt(config.agreement.previousSettingId)),
+      String(config.agreement.title),
+    ),
+  );
+  const policyHash = (p) => cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(uint256,uint256,bool,uint256,uint256,uint256[])',
+      String(BigInt(p.alpha)),
+      String(BigInt(p.feePerKeeper)),
+      String(Boolean(p.hiddenVotes)),
+      String(BigInt(p.keepersForAppealJump)),
+      String(BigInt(p.minStake)),
+      '[' + p.periods.map((v) => String(BigInt(v))).join(',') + ']',
+    ),
+  );
+  const automationHash = policyHash(config.automation);
+  const humanHash = policyHash(config.human);
+  const contentHash = cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(uint64,uint256,address)',
+      String(BigInt(config.content.responseDuration)),
+      String(BigInt(config.content.sideFundingTarget)),
+      lower(config.content.treasury),
+    ),
+  );
+  const coreHash = cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(uint256,uint256,uint64,uint8,uint256,uint256,uint256,uint256,uint256,uint256)',
+      String(BigInt(config.core.automationKeepers)),
+      String(BigInt(config.core.classicKit)),
+      String(BigInt(config.core.feeRate)),
+      String(BigInt(config.core.feeRateDecimals)),
+      String(BigInt(config.core.humanKeepers)),
+      String(BigInt(config.core.maxDrawingTime)),
+      String(BigInt(config.core.maxStakePerKeeper)),
+      String(BigInt(config.core.maxTotalStaked)),
+      String(BigInt(config.core.minStakingTime)),
+      String(BigInt(config.core.treeBranching)),
+    ),
+  );
+  const executorHash = cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(uint64,uint256,uint64,uint64,string,uint64,uint256)',
+      String(BigInt(config.executor.challengeDuration)),
+      String(BigInt(config.executor.challengerBond)),
+      String(BigInt(config.executor.executionWindow)),
+      String(BigInt(config.executor.finalityDelay)),
+      String(config.executor.metadataURI),
+      String(BigInt(config.executor.responseDuration)),
+      String(BigInt(config.executor.submitterBond)),
+    ),
+  );
+  const identityHash = cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(uint256,uint256,uint64,uint64,uint256,uint64,bool)',
+      String(BigInt(config.identity.applicationBond)),
+      String(BigInt(config.identity.challengeBond)),
+      String(BigInt(config.identity.challengeDuration)),
+      String(BigInt(config.identity.exitDelay)),
+      String(BigInt(config.identity.responseBond)),
+      String(BigInt(config.identity.responseDuration)),
+      String(Boolean(config.identity.useOptimisticIdentityRegistry)),
+    ),
+  );
+  return cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(bytes32,bytes32,uint256,bytes32,bytes32,address,address,bytes32,address,address,bytes32,bytes32,address,address)',
+      agreementHash,
+      automationHash,
+      String(BigInt(config.chainId)),
+      contentHash,
+      coreHash,
+      lower(config.dao),
+      lower(config.deployer),
+      executorHash,
+      lower(config.guardian),
+      lower(config.honey),
+      humanHash,
+      identityHash,
+      lower(config.rng),
+      lower(config.wrappedNative),
+    ),
+  );
+}
+
+export function legacyDigest(legacy) {
+  return cast(
+    'keccak',
+    cast(
+      'abi-encode',
+      'f(address,address,address,address)',
+      lower(legacy.acl),
+      lower(legacy.convictionVoting),
+      lower(legacy.decisionVoting),
+      lower(legacy.kernel),
+    ),
+  );
+}
+
+export function contextHash(config, legacy, addresses, policy, startNonce, mode) {
   const fields = ADDRESS_KEYS.map((key) => lower(addresses[key]));
   const addressTypes = fields.map(() => 'address').join(',');
   const modeHash = topic(mode);
@@ -77,16 +276,12 @@ export function contextHash(config, addresses, policy, startNonce, mode) {
     'keccak',
     cast(
       'abi-encode',
-      `bind(uint256,address,uint256,address,address,address,address,(${addressTypes}),(address[],uint256,uint256),bytes32)`,
-      String(config.chainId),
-      lower(config.deployer),
+      `bind(bytes32,bytes32,uint256,(${addressTypes}),(address[],uint256,uint256),bytes32)`,
+      configDigest(config),
+      legacyDigest(legacy),
       String(BigInt(startNonce)),
-      lower(config.dao),
-      lower(config.honey),
-      lower(config.rng),
-      lower(config.agreement.app),
       '(' + fields.join(',') + ')',
-      '([' + policy.keepers.map(lower).join(',') + '],' + String(policy.minimumKeepers) + ',' + String(policy.minimumStake) + ')',
+      '([' + policy.keepers.map(lower).join(',') + '],' + String(BigInt(policy.minimumKeepers)) + ',' + String(BigInt(policy.minimumStake)) + ')',
       modeHash,
     ),
   );
@@ -108,7 +303,7 @@ export function loadTxHashes(input) {
     if (Array.isArray(parsed?.transactions)) {
       return parsed.transactions
         .filter((tx) => !tx.transaction?.to)
-        .sort((a, b) => Number(BigInt(a.transaction.nonce) - BigInt(b.transaction.nonce)))
+        .sort((a, b) => compareBigInt(BigInt(a.transaction.nonce), BigInt(b.transaction.nonce)))
         .map((tx) => lower(tx.hash));
     }
     if (Array.isArray(parsed?.txHashes)) return parsed.txHashes.map(lower);
@@ -181,7 +376,14 @@ function buildExpectedCreationInputs(config, d, artifactsDir) {
     requireThat(bytecode && HEX.test(bytecode) && bytecode !== '0x', 'Missing compiled creation bytecode for ' + name);
     inputs[name] = bytecode + encodedArgs[name];
   }
-  return inputs;
+  return {
+    inputs,
+    proxyInitializers: {
+      sortition: sortitionInit,
+      disputeKit: kitInit,
+      core: coreInit,
+    },
+  };
 }
 
 export function buildExpectedRuntime(artifact, immutableValues) {
@@ -242,6 +444,7 @@ async function fetchLogsChunked(rpc, filter, fromBlock, toBlock, chunkSize = 10_
 export async function verifyDeployment({
   rpc,
   config,
+  legacy,
   addresses,
   policy,
   deployer,
@@ -251,6 +454,7 @@ export async function verifyDeployment({
   mode = 'pre-setup',
   artifactsDir = 'out',
   requireFinalized = true,
+  proxyBindingsPath,
 }) {
   requireThat(VALID_MODES.has(mode), 'Invalid verification mode: ' + mode);
   const through = BigInt(endBlock);
@@ -260,6 +464,13 @@ export async function verifyDeployment({
   const expectedDeployer = lower(deployer);
   requireThat(ADDRESS.test(expectedDeployer) && expectedDeployer !== ZERO, 'Invalid deployer address');
   requireThat(expectedDeployer === lower(config.deployer), 'Deployer argument differs from config.deployer');
+
+  requireThat(
+    legacy && ['acl', 'convictionVoting', 'decisionVoting', 'kernel'].every(
+      (key) => typeof legacy[key] === 'string' && ADDRESS.test(legacy[key]) && lower(legacy[key]) !== ZERO,
+    ),
+    'Invalid legacy configuration addresses',
+  );
 
   const dao = lower(config.dao);
   const honey = lower(config.honey);
@@ -283,14 +494,25 @@ export async function verifyDeployment({
   requireThat(optimistic ? d.optimisticIdentityRegistry !== ZERO : d.optimisticIdentityRegistry === ZERO,
     'Optimistic identity registry address does not match config');
 
-  const [chainId, latestBlock, finalizedBlock] = await rpc([
+  const [chainId, latestBlock, ...finalizedResp] = await rpc([
     ['eth_chainId', []],
     ['eth_getBlockByNumber', ['latest', false]],
-    ['eth_getBlockByNumber', ['finalized', false]],
+    ...(requireFinalized ? [['eth_getBlockByNumber', ['finalized', false]]] : []),
   ]);
   requireThat(BigInt(chainId) === BigInt(config.chainId), 'Chain ID mismatch');
-  requireThat(latestBlock && through <= BigInt(latestBlock.number), 'End block exceeds latest chain height');
-  if (requireFinalized && finalizedBlock) {
+  requireThat(
+    latestBlock && typeof latestBlock === 'object' && typeof latestBlock.number === 'string' && QUANTITY.test(latestBlock.number),
+    'Could not read latest block',
+  );
+  requireThat(through <= BigInt(latestBlock.number), 'End block exceeds latest chain height');
+  if (requireFinalized) {
+    const finalizedBlock = finalizedResp[0];
+    requireThat(
+      finalizedBlock && typeof finalizedBlock === 'object'
+        && typeof finalizedBlock.number === 'string' && QUANTITY.test(finalizedBlock.number)
+        && typeof finalizedBlock.hash === 'string' && HASH.test(finalizedBlock.hash),
+      'Missing or malformed finalized block',
+    );
     requireThat(through <= BigInt(finalizedBlock.number), 'Choose a pinned finalized block');
   }
   const [anchor] = await rpc([['eth_getBlockByNumber', [quantity(through), false]]]);
@@ -321,8 +543,9 @@ export async function verifyDeployment({
   }
 
   // 2. Re-derive every creation input byte-for-byte from the pinned build and config.
-  const expectedInputs = buildExpectedCreationInputs(config, d, artifactsDir);
+  const { inputs: expectedInputs, proxyInitializers } = buildExpectedCreationInputs(config, d, artifactsDir);
   const creationTxHashes = new Set();
+  const creationTxByRole = new Map();
   const creationBlockByAddress = new Map();
   const receiptBlocks = new Map();
   let minCreationBlock;
@@ -355,6 +578,7 @@ export async function verifyDeployment({
       `Creation input mismatch at nonce ${expectedNonce} (${name})`);
 
     creationTxHashes.add(hash);
+    creationTxByRole.set(name, hash);
     creationBlockByAddress.set(created, blockNum);
     if (minCreationBlock === undefined || blockNum < minCreationBlock) minCreationBlock = blockNum;
   }
@@ -382,10 +606,15 @@ export async function verifyDeployment({
   }
 
   // 4. Verify RNG wiring: direct BlockHashRNG implementation & runtime hash, lookahead > 0, no pending request before cutover,
-  //    sortition phase and outstanding draws.
+  //    sortition phase, outstanding draws, and zero cases / deferred intake before cutover.
   const [
     rngCode, rngImplSlot, rngAdminSlot, rngBeaconSlot, rngLookaheadRaw, rngReqTsRaw,
     sortitionPhaseRaw, sortitionDrawsRaw, sortitionRandRaw,
+    coreDisputesLenRaw, coreWhitelistCountRaw,
+    executorNextAgreementRaw, executorNextActionRaw, executorNextChallengeRaw,
+    contentNextChallengeRaw, contentIntentExecCountRaw,
+    optimisticNextDisputeRaw, optimisticRequesterCountRaw,
+    stakeManagerCountRaw, stakeDepositorCountRaw,
   ] = await rpc([
     ['eth_getCode', [rng, quantity(through)]],
     ['eth_getStorageAt', [rng, IMPLEMENTATION_SLOT, quantity(through)]],
@@ -396,6 +625,17 @@ export async function verifyDeployment({
     ['eth_call', [{ to: d.sortition, data: calldata('phase()') }, quantity(through)]],
     ['eth_call', [{ to: d.sortition, data: calldata('disputesWithoutJurors()') }, quantity(through)]],
     ['eth_call', [{ to: d.sortition, data: calldata('randomNumber()') }, quantity(through)]],
+    ['eth_getStorageAt', [d.core, DISPUTES_SLOT, quantity(through)]],
+    ['eth_call', [{ to: d.core, data: calldata('arbitrableWhitelistCount()') }, quantity(through)]],
+    ['eth_call', [{ to: d.executor, data: calldata('nextAgreementId()') }, quantity(through)]],
+    ['eth_call', [{ to: d.executor, data: calldata('nextActionId()') }, quantity(through)]],
+    ['eth_call', [{ to: d.executor, data: calldata('nextChallengeId()') }, quantity(through)]],
+    ['eth_call', [{ to: d.contentManager, data: calldata('nextChallengeId()') }, quantity(through)]],
+    ['eth_call', [{ to: d.contentManager, data: calldata('intentExecutorCount()') }, quantity(through)]],
+    ['eth_call', [{ to: d.optimisticAdapter, data: calldata('nextLocalDisputeId()') }, quantity(through)]],
+    ['eth_call', [{ to: d.optimisticAdapter, data: calldata('disputeRequesterCount()') }, quantity(through)]],
+    ['eth_call', [{ to: d.stakeRegistry, data: calldata('managerContextCount()') }, quantity(through)]],
+    ['eth_call', [{ to: d.stakeRegistry, data: calldata('depositorCount()') }, quantity(through)]],
   ]);
   requireThat(
     BigInt(rngImplSlot) === 0n && BigInt(rngAdminSlot) === 0n && BigInt(rngBeaconSlot) === 0n,
@@ -413,53 +653,31 @@ export async function verifyDeployment({
     requireThat(BigInt(sortitionPhaseRaw) === 0n, 'Sortition is not in staking phase before cutover');
     requireThat(BigInt(sortitionDrawsRaw) === 0n, 'Sortition has outstanding draws before cutover');
     requireThat(BigInt(sortitionRandRaw) === 0n, 'Sortition has a stale random number before cutover');
+    requireThat(BigInt(coreDisputesLenRaw) === 0n, 'Core already has disputes before cutover');
+    requireThat(BigInt(coreWhitelistCountRaw) === 0n, 'Core arbitrable allowlist must remain empty before cutover');
+    requireThat(BigInt(executorNextAgreementRaw) === 1n, 'Executor agreement must remain deferred before cutover');
+    requireThat(BigInt(executorNextActionRaw) === 1n, 'Executor already has actions before cutover');
+    requireThat(BigInt(executorNextChallengeRaw) === 1n, 'Executor already has challenges before cutover');
+    requireThat(BigInt(contentNextChallengeRaw) === 1n, 'ContentChallengeManager already has challenges before cutover');
+    requireThat(BigInt(contentIntentExecCountRaw) === 0n, 'ContentChallengeManager intent executors must remain empty before cutover');
+    requireThat(BigInt(optimisticNextDisputeRaw) === 0n, 'Optimistic adapter already has disputes before cutover');
+    requireThat(BigInt(optimisticRequesterCountRaw) === 0n, 'Optimistic adapter requesters must remain empty before cutover');
+    requireThat(BigInt(stakeManagerCountRaw) === 0n, 'StakeRegistry managers must remain empty before cutover');
+    requireThat(BigInt(stakeDepositorCountRaw) === 0n, 'StakeRegistry depositors must remain empty before cutover');
   }
 
   // 5. Scan stack contract logs from creation block to endBlock for upgrade, ownership, role, identity and approval events.
-  const UPGRADE_TOPICS = new Set([
-    topic('Upgraded(address)'),
-    topic('AdminChanged(address,address)'),
-    topic('BeaconUpgraded(address)'),
-    topic('Initialized(uint64)'),
-  ]);
-  const OWNERSHIP_STARTED_TOPIC = topic('OwnershipTransferStarted(address,address)');
-  const OWNERSHIP_CHANGED_TOPICS = new Set([
-    topic('OwnershipTransferred(address,address)'),
-    topic('OwnerChanged(address,address)'),
-  ]);
-  const IDENTITY_VERIFIED_TOPIC = topic('IdentityVerified(address)');
-  const ACCOUNT_LINKED_TOPIC = topic('AccountLinked(address,address)');
-  const IDENTITY_REVOKED_TOPIC = topic('IdentityRevoked(address)');
-  const ROLE_TOPICS = new Set([
-    topic('CourtCreated(uint96,uint96,bool,uint256,uint256,uint256,uint256,uint256[4],uint256[])'),
-    topic('CourtModified(uint96,bool,uint256,uint256,uint256,uint256,uint256[4])'),
-    topic('DisputeKitCreated(uint256,address)'),
-    topic('DisputeKitEnabled(uint96,uint256,bool)'),
-    topic('Paused()'),
-    topic('Unpaused()'),
-    topic('ArbitrationPaused()'),
-    topic('ArbitrationUnpaused(uint256)'),
-    topic('ArbitrableWhitelistChanged(address,bool)'),
-    topic('StakeWeightStrategyChanged(address)'),
-    topic('NextRoundSettingsChanged(uint96,(bool,uint96,uint256,uint256,uint256))'),
-    topic('NewCurrencyRate(address,uint64,uint8)'),
-    topic('ManagerSet(bytes32,address)'),
-    topic('ManagerChangeScheduled(bytes32,address,uint64)'),
-    topic('DepositorSet(address,bool)'),
-    topic('AgreementCreated(uint256,string)'),
-    topic('AgreementUpdated(uint256,string,bool)'),
-    topic('RequesterSet(address,bool)'),
-    topic('ExtraDataChanged(bytes)'),
-    topic('FeeTokenChanged(address)'),
-    topic('FinalityDelayChanged(uint64)'),
-    topic('ConfigChanged(address,address,uint256,uint64)'),
-    topic('IntentExecutorSet(address,bool)'),
-    IDENTITY_VERIFIED_TOPIC,
-    ACCOUNT_LINKED_TOPIC,
-    IDENTITY_REVOKED_TOPIC,
-  ]);
-  const EXECUTE_VOTE_TOPIC = topic('ExecuteVote(uint256)');
-  const APPROVAL_TOPIC = topic('Approval(address,address,uint256)');
+  const {
+    upgradeTopics: UPGRADE_TOPICS,
+    ownershipStartedTopic: OWNERSHIP_STARTED_TOPIC,
+    ownershipChangedTopics: OWNERSHIP_CHANGED_TOPICS,
+    identityVerifiedTopic: IDENTITY_VERIFIED_TOPIC,
+    accountLinkedTopic: ACCOUNT_LINKED_TOPIC,
+    identityRevokedTopic: IDENTITY_REVOKED_TOPIC,
+    roleTopics: ROLE_TOPICS,
+    executeVoteTopic: EXECUTE_VOTE_TOPIC,
+    approvalTopic: APPROVAL_TOPIC,
+  } = buildEventTopics(artifactsDir);
 
   const daoTxCache = new Map();
   async function isDaoExecuted(txHash) {
@@ -480,7 +698,8 @@ export async function verifyDeployment({
   }
 
   const stackLogs = await fetchLogsChunked(rpc, { address: stackAddresses }, minCreationBlock, through);
-  stackLogs.sort((a, b) => Number(BigInt(a.blockNumber) - BigInt(b.blockNumber)) || Number(BigInt(a.logIndex) - BigInt(b.logIndex)));
+  stackLogs.sort((a, b) => compareBigInt(BigInt(a.blockNumber), BigInt(b.blockNumber))
+    || compareBigInt(BigInt(a.logIndex), BigInt(b.logIndex)));
 
   const identityStatus = new Map();
   const accountToIdentity = new Map();
@@ -605,30 +824,63 @@ export async function verifyDeployment({
   requireThat(lower(finalAnchor?.hash) === lower(anchor.hash), 'Pinned block changed during verification');
 
   const blockHash = lower(anchor.hash);
-  const context = contextHash(config, d, policy, nonceStart, mode);
+  const context = contextHash(config, legacy, d, policy, nonceStart, mode);
+  const finalized = Boolean(requireFinalized);
   const passed = true;
   const outputHash = cast(
     'keccak',
     cast(
       'abi-encode',
-      'record(bytes32,uint256,bytes32,bool,bytes32,uint256)',
+      'record(bytes32,uint256,bytes32,bool,bool,bytes32,uint256)',
       blockHash,
       String(through),
       context,
+      String(finalized),
       'true',
       rngRuntimeHash,
       String(nonceStart),
     ),
   );
 
+  if (proxyBindingsPath) {
+    const proxyBindings = [
+      {
+        role: 'core',
+        address: d.core,
+        implementation: d.coreImplementation,
+        contract: 'vendor/kleros-v2/contracts/src/proxy/KlerosProxies.sol:KlerosCoreProxy',
+        initializer: proxyInitializers.core,
+        txHash: creationTxByRole.get('core'),
+      },
+      {
+        role: 'sortition',
+        address: d.sortition,
+        implementation: d.sortitionImplementation,
+        contract: 'vendor/kleros-v2/contracts/src/proxy/KlerosProxies.sol:SortitionModuleProxy',
+        initializer: proxyInitializers.sortition,
+        txHash: creationTxByRole.get('sortition'),
+      },
+      {
+        role: 'disputeKit',
+        address: d.disputeKit,
+        implementation: d.disputeKitImplementation,
+        contract: 'vendor/kleros-v2/contracts/src/proxy/KlerosProxies.sol:DisputeKitClassicProxy',
+        initializer: proxyInitializers.disputeKit,
+        txHash: creationTxByRole.get('disputeKit'),
+      },
+    ];
+    writeFileSync(proxyBindingsPath, JSON.stringify(proxyBindings, null, 2) + '\n');
+  }
+
   return {
     blockHash,
-    blockNumber: Number(through),
+    blockNumber: through.toString(),
     context,
+    finalized,
     outputHash,
     passed,
     rngRuntimeHash,
-    startNonce: Number(nonceStart),
+    startNonce: nonceStart.toString(),
   };
 }
 
@@ -675,6 +927,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { values } = parseArgs({
     options: {
       config: { type: 'string' },
+      legacy: { type: 'string' },
       addresses: { type: 'string' },
       policy: { type: 'string' },
       deployer: { type: 'string' },
@@ -685,24 +938,28 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       'rpc-url': { type: 'string' },
       artifacts: { type: 'string', default: 'out' },
       'allow-unfinalized': { type: 'boolean', default: false },
+      'proxy-bindings': { type: 'string' },
     },
   });
   const rpcUrl = values['rpc-url'] ?? process.env.DISPUTES_VERIFY_RPC ?? process.env.RPC_URL;
-  if (!values.config || !values.addresses || !values.policy || !values.deployer
+  if (!values.config || !values.legacy || !values.addresses || !values.policy || !values.deployer
     || values['start-nonce'] === undefined || !values['tx-hashes'] || !values.block || !rpcUrl) {
     console.error(
-      'Usage: node script/cutover/verify-deployment.mjs --config <file> --addresses <file> --policy <file> '
+      'Usage: node script/cutover/verify-deployment.mjs --config <file> --legacy <file> --addresses <file> --policy <file> '
       + '--deployer <addr> --start-nonce <n> --tx-hashes <file-or-csv> --block <n> '
-      + '[--mode pre-setup|pre-cutover|before-agreement-switch|post-cutover] [--rpc-url <url>] [--artifacts out]',
+      + '[--mode pre-setup|pre-cutover|before-agreement-switch|post-cutover] [--rpc-url <url>] [--artifacts out] '
+      + '[--proxy-bindings <file>]',
     );
     process.exit(2);
   }
   const config = readJsonWithBigInts(values.config);
+  const legacy = JSON.parse(readFileSync(values.legacy, 'utf8'));
   const addresses = JSON.parse(readFileSync(values.addresses, 'utf8'));
   const policy = readJsonWithBigInts(values.policy);
   const report = await verifyDeployment({
     rpc: rpcReader(rpcUrl),
     config,
+    legacy,
     addresses,
     policy,
     deployer: values.deployer,
@@ -712,6 +969,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     mode: values.mode,
     artifactsDir: values.artifacts,
     requireFinalized: !values['allow-unfinalized'],
+    proxyBindingsPath: values['proxy-bindings'],
   });
   console.log(JSON.stringify(report, null, 2));
 }

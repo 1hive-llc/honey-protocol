@@ -180,9 +180,9 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
 
   const policy = { keepers: [keeper], minimumKeepers: 1, minimumStake: oneHoney };
   const {
-    addresses: d, startNonce, txHashes, check, verify, configFile, addressesFile, policyFile,
+    addresses: d, startNonce, txHashes, legacy, check, verify, configFile, legacyFile, addressesFile, policyFile,
   } = await deployStack(node, directory, config, policy);
-  assert.equal(startNonce, 2);
+  assert.equal(startNonce, 2n);
   const ownerCall = (target, data, sender = operator) => node.send(sender, [config.dao, 'execute(address,bytes)', target, data]);
   const snapshot = async (run) => {
     const id = await node.call('evm_snapshot');
@@ -192,7 +192,8 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
   await t.test('pre-setup verification and state check pass at nonzero nonce, and every deployer call reverts', async () => {
     const report = await verify('pre-setup');
     assert.equal(report.passed, true);
-    assert.equal(report.startNonce, 2);
+    assert.equal(report.finalized, true);
+    assert.equal(report.startNonce, '2');
     const output = check('pre-setup');
     assert.match(output, /No deployer or EOA holds any protocol role \| PASS/);
     assert.match(output, /Core staking paused before cutover \| PASS/);
@@ -200,6 +201,62 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     assert.match(output, /Sortition phase and draws \| PASS/);
     assert.match(output, /No listed Keepers enrolled before setup \| PASS/);
     await assertAllDeployerCallsRevert(node, config, d);
+  });
+
+  await t.test('verifier binds full config and legacy inputs and rejects null, malformed or insufficient finality', async () => {
+    await node.call('anvil_mine', '0x2');
+    const fin = await node.call('eth_getBlockByNumber', 'finalized', false);
+    const height = BigInt(fin.number);
+    const baseRpc = rpcReader(node.endpoint);
+    const examine = (mutate, cfg = config, leg = legacy, requireFinalized = true) => verifyDeployment({
+      rpc: async (calls) => {
+        const rows = await baseRpc(calls);
+        return calls.map(([method, params], i) => mutate(method, params, rows[i]));
+      },
+      config: cfg,
+      legacy: leg,
+      addresses: d,
+      policy,
+      deployer: config.deployer,
+      startNonce,
+      txHashes,
+      endBlock: height,
+      mode: 'pre-setup',
+      requireFinalized,
+    });
+    const baseReport = await examine((_m, _p, v) => v);
+    assert.equal(baseReport.finalized, true);
+
+    // Changing Automation policy, executor metadata or legacy inputs must change context and outputHash.
+    const changedConfig = structuredClone(config);
+    changedConfig.automation.alpha = BigInt(config.automation.alpha) + 1n;
+    changedConfig.executor.metadataURI = 'ipfs://synthetic-policy-v2';
+    const diffConfigReport = await examine((_m, _p, v) => v, changedConfig, legacy);
+    assert.notEqual(diffConfigReport.context, baseReport.context);
+    assert.notEqual(diffConfigReport.outputHash, baseReport.outputHash);
+
+    const changedLegacy = { ...legacy, acl: actor('Different ACL') };
+    const diffLegacyReport = await examine((_m, _p, v) => v, config, changedLegacy);
+    assert.notEqual(diffLegacyReport.context, baseReport.context);
+    assert.notEqual(diffLegacyReport.outputHash, baseReport.outputHash);
+
+    // Finality enforcement: reject null, malformed and insufficient finalized blocks.
+    await assert.rejects(
+      examine((m, p, v) => (m === 'eth_getBlockByNumber' && p[0] === 'finalized' ? null : v)),
+      /Missing or malformed finalized block/,
+    );
+    await assert.rejects(
+      examine((m, p, v) => (m === 'eth_getBlockByNumber' && p[0] === 'finalized' ? { number: 'not-hex', hash: fin.hash } : v)),
+      /Missing or malformed finalized block/,
+    );
+    await assert.rejects(
+      examine((m, p, v) => (m === 'eth_getBlockByNumber' && p[0] === 'finalized' ? { ...v, number: '0x0' } : v)),
+      /Choose a pinned finalized block/,
+    );
+
+    // Test-mode report records finalized: false.
+    const unfinalizedReport = await examine((_m, _p, v) => v, config, legacy, false);
+    assert.equal(unfinalizedReport.finalized, false);
   });
 
   await t.test('verifier rejects padded implementation and proxy runtime bytecode', async () => {
@@ -220,6 +277,7 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
       verifyDeployment({
         rpc: rpcReader(node.endpoint),
         config: altered,
+        legacy,
         addresses: d,
         policy,
         deployer: config.deployer,
@@ -253,16 +311,28 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     await assert.rejects(verify('pre-setup'), /Ownership transfer started/);
   }));
 
-  await t.test('builder requires matching verification and refuses unknown and combined phases', async () => {
-    const legacyFile = resolve(directory, 'legacy.json');
+  await t.test('builder requires finalized verification, expected script hash, and refuses unknown and combined phases', async () => {
     const verificationFile = resolve(directory, 'verification.json');
-    writeJson(legacyFile, { acl: config.dao, convictionVoting: config.dao, decisionVoting: config.dao, kernel: config.dao });
     const report = await verify('pre-setup');
     writeJson(verificationFile, report);
+    const dummyHash = '0x' + '22'.repeat(32);
+    // Missing, empty or zero expected script hash must be rejected on run().
+    for (const badHash of [undefined, '', '0x' + '00'.repeat(32)]) {
+      const env = {
+        DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
+        CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_VERIFICATION: verificationFile, CUTOVER_PHASE: 'setup',
+        ...(badHash !== undefined ? { CUTOVER_EXPECTED_SCRIPT_HASH: badHash } : {}),
+      };
+      assert.throws(
+        () => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover', [], env),
+        /Expected script hash is required/,
+      );
+    }
     for (const phase of ['handover', 'setup+enable-staking', 'enable-staking+switch-agreement', 'all']) {
       assert.throws(() => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover', [], {
         DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
         CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_VERIFICATION: verificationFile, CUTOVER_PHASE: phase,
+        CUTOVER_EXPECTED_SCRIPT_HASH: dummyHash,
       }), /Choose a cutover phase/);
     }
     // Altered verification outputHash must be rejected.
@@ -272,27 +342,53 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
       ['--fork-block-number', String(report.blockNumber)], {
         DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
         CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_VERIFICATION: badFile, CUTOVER_PHASE: 'setup',
+        CUTOVER_EXPECTED_SCRIPT_HASH: dummyHash,
       }), /Missing or mismatched deployment verification/);
+    // Test-mode unfinalized verification report must be rejected by the live builder path.
+    const unfinReport = await verify('pre-setup', BigInt(report.blockNumber), { requireFinalized: false });
+    const unfinFile = resolve(directory, 'unfinalized-verification.json');
+    writeJson(unfinFile, unfinReport);
+    assert.throws(() => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+      ['--fork-block-number', String(unfinReport.blockNumber)], {
+        DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
+        CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_VERIFICATION: unfinFile, CUTOVER_PHASE: 'setup',
+        CUTOVER_EXPECTED_SCRIPT_HASH: dummyHash,
+      }), /Verification must use a finalized block/);
   });
+
+  await t.test('preserves exact large starting nonces beyond 2^53 through verifier and JSON', async () => snapshot(async () => {
+    const bigStart = 9007199254740993n;
+    const bigConfig = structuredClone(config);
+    bigConfig.deployer = actor('Large nonce deployer');
+    await node.unlock(bigConfig.deployer);
+    await node.call('anvil_setNonce', bigConfig.deployer, '0x' + bigStart.toString(16));
+    const subDir = mkdtempSync('cache/disputes-local/bignonce.');
+    try {
+      const subNode = anvil(process.env.DISPUTES_LOCAL_ANVIL, subDir);
+      const deployed = await deployStack(subNode, subDir, bigConfig, policy, legacy);
+      assert.equal(deployed.startNonce, bigStart);
+      const report = await deployed.verify('pre-setup');
+      assert.equal(report.passed, true);
+      assert.equal(report.startNonce, '9007199254740993');
+      const roundTripped = JSON.parse(JSON.stringify(report));
+      assert.equal(roundTripped.startNonce, '9007199254740993');
+      assert.equal(BigInt(roundTripped.startNonce), bigStart);
+    } finally {
+      rmSync(subDir, { recursive: true, force: true });
+    }
+  }));
 
   const periodsHuman = '[' + config.human.periods.map(String).join(',') + ']';
   const periodsAuto = '[' + config.automation.periods.map(String).join(',') + ']';
   const branching = cast(['abi-encode', 'f(uint256)', String(config.core.treeBranching)]);
   const contentContext = cast(['keccak', 'honey-v2.stake-context.content-challenge']);
+  // Vote 1: setup without opening case intake.
   const setupTargets = [
     d.sortition,
     d.core,
     d.core,
     d.core,
     d.core,
-    d.core,
-    d.core,
-    d.executor,
-    d.contentManager,
-    d.stakeRegistry,
-    d.stakeRegistry,
-    d.optimisticAdapter,
-    d.optimisticAdapter,
     config.rng,
     d.identityRegistry,
   ];
@@ -311,6 +407,22 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     ),
     calldata('changePinakion(address)', config.honey),
     calldata('changeAcceptedFeeTokens(address,bool)', config.honey, 'true'),
+    calldata('changeConsumer(address)', d.sortition),
+    calldata('verifyIdentity(address,address[])', keeper, '[' + keeper + ']'),
+  ];
+  // Vote 3: deferred case intake wiring + Agreement switch.
+  const switchTargets = [
+    d.core,
+    d.core,
+    d.executor,
+    d.contentManager,
+    d.stakeRegistry,
+    d.stakeRegistry,
+    d.optimisticAdapter,
+    d.optimisticAdapter,
+    config.agreement.app,
+  ];
+  const switchCalls = [
     calldata('changeArbitrableWhitelist(address,bool)', d.optimisticAdapter, 'true'),
     calldata('changeArbitrableWhitelist(address,bool)', d.agreementAdapter, 'true'),
     calldata(
@@ -324,9 +436,45 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     calldata('setManager(bytes32,address)', contentContext, d.contentManager),
     calldata('setDisputeRequester(address,bool)', d.contentManager, 'true'),
     calldata('setDisputeRequester(address,bool)', d.executor, 'true'),
-    calldata('changeConsumer(address)', d.sortition),
-    calldata('verifyIdentity(address,address[])', keeper, '[' + keeper + ']'),
+    calldata(
+      'changeSetting(address,bool,string,bytes)',
+      d.agreementAdapter, 'false', config.agreement.title, config.agreement.content,
+    ),
   ];
+
+  async function assertMemberCaseRefusedBeforeSwitch() {
+    const scheduleData = calldata(
+      'scheduleAction(uint256,address[],uint256[],bytes[],string)',
+      '1', '[' + config.honey + ']', '[0]', '[' + calldata('balanceOf(address)', member) + ']', 'Before cutover',
+    );
+    await assert.rejects(
+      node.call('eth_call', { from: member, to: d.executor, data: scheduleData }, 'latest'),
+      'Expected OptimisticExecutor.scheduleAction to revert before vote 3',
+    );
+    const openChallengeData = calldata(
+      'openChallenge(bytes32,bytes32,address,string)',
+      cast(['keccak', 'Local discussion']), cast(['keccak', 'Moderation request']), keeper, 'Before cutover',
+    );
+    await assert.rejects(
+      node.call('eth_call', { from: member, to: d.contentManager, data: openChallengeData }, 'latest'),
+      'Expected ContentChallengeManager.openChallenge to revert before vote 3',
+    );
+    await assert.rejects(
+      node.call('eth_call', { from: member, to: d.optimisticAdapter, data: calldata('createDispute(uint256,bytes,address,uint256)', '2', '0x', member, '0') }, 'latest'),
+      'Expected KlerosOptimisticArbitratorAdapter.createDispute to revert before vote 3',
+    );
+    await assert.rejects(
+      node.call('eth_call', { from: member, to: d.sortition, data: calldata('passPhase()') }, 'latest'),
+      'Expected SortitionModule.passPhase to revert before vote 3',
+    );
+    await assert.rejects(
+      node.call('eth_call', { from: member, to: config.rng, data: calldata('requestRandomness()') }, 'latest'),
+      'Expected BlockHashRNG.requestRandomness to revert before vote 3',
+    );
+    assert.equal(node.read([config.rng, 'requestTimestamp()(uint256)']).split(' ')[0], '0');
+    assert.equal(node.read([d.sortition, 'randomNumber()(uint256)']).split(' ')[0], '0');
+    assert.equal(node.read([d.sortition, 'disputesWithoutJurors()(uint256)']).split(' ')[0], '0');
+  }
 
   await t.test('activating staking in the setup vote fails pre-cutover check', async () => snapshot(async () => {
     node.send(operator, [config.dao, 'executeBatch(address[],bytes[])',
@@ -337,32 +485,16 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
   node.send(operator, [config.dao, 'executeBatch(address[],bytes[])',
     '[' + setupTargets.join(',') + ']', '[' + setupCalls.join(',') + ']']);
 
-  await t.test('pre-cutover verification and state check pass and every deployer call reverts', async () => {
+  await t.test('pre-cutover verification and state check pass, intake is refused, and every deployer call reverts', async () => {
     assert.equal(node.read([d.core, 'paused()(bool)']), 'true');
     assert.equal((await verify('pre-cutover')).passed, true);
     const output = check('pre-cutover');
     assert.match(output, /Core staking paused before cutover \| PASS/);
     assert.match(output, /Approved Keepers verified and self-linked \| PASS/);
     assert.match(output, /No deployer or EOA holds any protocol role \| PASS/);
+    await assertMemberCaseRefusedBeforeSwitch();
     await assertAllDeployerCallsRevert(node, config, d);
   });
-
-  await t.test('member actions and content challenges work while staking is paused', async () => snapshot(async () => {
-    const executorBond = String(config.executor.submitterBond);
-    node.send(member, [config.honey, 'approve(address,uint256)', d.executor, executorBond]);
-    node.send(member, [d.executor, 'scheduleAction(uint256,address[],uint256[],bytes[],string)', '1',
-      '[' + config.honey + ']', '[0]', '[' + calldata('balanceOf(address)', member) + ']', 'Read Honey balance']);
-    const lock = String(config.content.sideFundingTarget);
-    node.send(member, [d.stakeRegistry, 'approveManager(bytes32,address,uint256)', contentContext, d.contentManager, lock]);
-    const files = [cast(['keccak', 'Local discussion']), cast(['keccak', 'Moderation request'])];
-    const payload = cast(['abi-encode', 'payload((bytes32,bytes32,address,uint256,string))',
-      '(' + [...files, keeper, lock, 'Local context'].join(',') + ')']);
-    const intent = cast(['abi-encode', 'intent(uint8,bytes)', '1', payload]);
-    node.send(member, [config.honey, 'approveAndCall(address,uint256,bytes)', d.approveAndCallAdapter, lock, intent]);
-    assert.equal((await verify('pre-cutover')).passed, true);
-    assert.match(check('pre-cutover'), /Core staking paused before cutover \| PASS/);
-    node.send(member, [d.executor, 'cancel(uint256)', '1']);
-  }));
 
   await t.test('state tampering fails verifier and CheckDisputes', async () => {
     await snapshot(async () => {
@@ -383,10 +515,11 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     await snapshot(async () => {
       ownerCall(d.core, calldata('changeArbitrableWhitelist(address,bool)', config.deployer, 'true'));
       assert.throws(() => check('pre-cutover'));
+      await assert.rejects(verify('pre-cutover'), /Core arbitrable allowlist must remain empty before cutover/);
     });
   });
 
-  await t.test('after enable-staking and Keeper stake, before-agreement-switch passes and deployer calls revert', async () => {
+  await t.test('after enable-staking and Keeper stake, before-agreement-switch passes, intake stays refused, and deployer calls revert', async () => {
     ownerCall(d.core, calldata('unpause()'));
     const actions = [
       calldata('approve(address,uint256)', d.core, oneHoney),
@@ -398,6 +531,67 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     const output = check('before-agreement-switch');
     assert.match(output, /Stake weighting frozen \| PASS/);
     assert.match(output, /No deployer or EOA holds any protocol role \| PASS/);
+    await assertMemberCaseRefusedBeforeSwitch();
     await assertAllDeployerCallsRevert(node, config, d);
+  });
+
+  await t.test('after vote 3 opens intake, a full member case completes end to end through challenge, defense, draw and ruling', async () => {
+    // Also stake Keeper in Automation court (policy 2) so Automation disputes can draw.
+    const autoStake = String(config.automation.minStake);
+    node.send(operator, [config.honey, 'mint(address,uint256)', keeper, autoStake]);
+    node.send(operator, [keeper, 'executeBatch(address[],bytes[])',
+      '[' + [config.honey, d.core].join(',') + ']',
+      '[' + [calldata('approve(address,uint256)', d.core, autoStake), calldata('setStake(uint96,uint256)', '2', autoStake)].join(',') + ']']);
+
+    node.send(operator, [config.dao, 'executeBatch(address[],bytes[])',
+      '[' + switchTargets.join(',') + ']', '[' + switchCalls.join(',') + ']']);
+    assert.equal((await verify('post-cutover')).passed, true);
+    assert.match(check('post-cutover'), /Exact Core arbitrable allowlist \| PASS/);
+
+    const challenger = actor('Synthetic challenger');
+    await node.unlock(challenger);
+    const submitterBond = String(config.executor.submitterBond);
+    const challengerBond = String(config.executor.challengerBond);
+    node.send(operator, [config.honey, 'mint(address,uint256)', challenger, challengerBond]);
+    node.send(member, [config.honey, 'approve(address,uint256)', d.executor, submitterBond]);
+    node.send(member, [d.executor, 'scheduleAction(uint256,address[],uint256[],bytes[],string)',
+      '1', '[' + config.honey + ']', '[0]', '[' + calldata('balanceOf(address)', member) + ']', 'Read balance']);
+    node.send(challenger, [config.honey, 'approve(address,uint256)', d.executor, challengerBond]);
+    node.send(challenger, [d.executor, 'challengeAction(uint256,uint256,string)', '1', '0', 'Review']);
+    const fee = node.read([d.optimisticAdapter, 'arbitrationCost()(uint256)']).split(' ')[0];
+    node.send(member, [config.honey, 'approve(address,uint256)', d.optimisticAdapter, fee]);
+    node.send(member, [d.executor, 'disputeAction(uint256,string,uint256)', '1', 'Response', fee]);
+
+    assert.equal(node.read([d.sortition, 'disputesWithoutJurors()(uint256)']).split(' ')[0], '1');
+    await node.call('evm_increaseTime', Number(config.core.minStakingTime) + 1);
+    await node.call('anvil_mine', '0x1');
+    node.send(operator, [d.sortition, 'passPhase()']);
+    await node.call('evm_increaseTime', 31);
+    await node.call('anvil_mine', '0x2');
+    node.send(operator, [d.sortition, 'passPhase()']);
+    node.send(operator, [d.core, 'draw(uint256,uint256)', '0', String(config.core.automationKeepers)]);
+    assert.equal(node.read([d.sortition, 'disputesWithoutJurors()(uint256)']).split(' ')[0], '0');
+
+    // Advance evidence -> vote, cast ruling vote from drawn Keeper, advance vote -> appeal -> execution.
+    await node.call('evm_increaseTime', Number(config.automation.periods[0]) + 1);
+    await node.call('anvil_mine', '0x1');
+    node.send(operator, [d.core, 'passPeriod(uint256)', '0']);
+    const voteIds = '[' + Array.from({ length: Number(config.core.automationKeepers) }, (_, i) => i).join(',') + ']';
+    node.send(operator, [keeper, 'execute(address,bytes)', d.disputeKit,
+      calldata('castVote(uint256,uint256[],uint256,uint256,string)', '0', voteIds, '1', '0', 'Allow action')]);
+    await node.call('evm_increaseTime', Number(config.automation.periods[2]) + 1);
+    await node.call('anvil_mine', '0x1');
+    node.send(operator, [d.core, 'passPeriod(uint256)', '0']);
+    await node.call('evm_increaseTime', Number(config.automation.periods[3]) + 1);
+    await node.call('anvil_mine', '0x1');
+    node.send(operator, [d.core, 'passPeriod(uint256)', '0']);
+    node.send(operator, [d.core, 'executeRuling(uint256)', '0']);
+    const [ruling] = node.read([d.core, 'currentRuling(uint256)(uint256,bool,bool)', '0']).split('\n');
+    assert.equal(ruling.trim(), '1');
+    // Wait for finalityDelay and execute the allowed action.
+    await node.call('evm_increaseTime', Number(config.executor.finalityDelay) + Number(config.executor.challengeDuration) + 1);
+    await node.call('anvil_mine', '0x1');
+    node.send(operator, [d.executor, 'resolve(uint256)', '1']);
+    node.send(operator, [d.executor, 'execute(uint256)', '1']);
   });
 });

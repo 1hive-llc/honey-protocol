@@ -43,6 +43,7 @@ contract CheckDisputes is DisputesConfig {
 
     // These dynamic-array length slots are pinned to the compiled KlerosCore layout.
     bytes32 private constant COURTS_SLOT = bytes32(uint256(5));
+    bytes32 private constant DISPUTES_SLOT = bytes32(uint256(7));
 
     enum Mode {
         PreSetup,
@@ -173,8 +174,9 @@ contract CheckDisputes is DisputesConfig {
                 address(core.pinakion()) == address(0) && !core.acceptedFeeTokens(honey)
             );
             failures += _row(
-                "Empty Core arbitrable allowlist before setup vote",
+                "Empty Core arbitrable allowlist and zero disputes before setup",
                 core.arbitrableWhitelistEnabled() && core.arbitrableWhitelistCount() == 0
+                    && uint256(vm.load(d.core, DISPUTES_SLOT)) == 0
             );
             return failures;
         }
@@ -201,12 +203,20 @@ contract CheckDisputes is DisputesConfig {
         } else {
             failures += _row("Fee quotes require a valid rate", false);
         }
-        failures += _row(
-            "Exact Core arbitrable allowlist",
-            core.arbitrableWhitelistEnabled() && core.arbitrableWhitelistCount() == 2
-                && d.optimisticAdapter != d.agreementAdapter && core.arbitrableWhitelist(d.optimisticAdapter)
-                && core.arbitrableWhitelist(d.agreementAdapter)
-        );
+        if (mode != Mode.PostCutover) {
+            failures += _row(
+                "Core arbitrable allowlist deferred and zero disputes before cutover",
+                core.arbitrableWhitelistEnabled() && core.arbitrableWhitelistCount() == 0
+                    && uint256(vm.load(d.core, DISPUTES_SLOT)) == 0
+            );
+        } else {
+            failures += _row(
+                "Exact Core arbitrable allowlist",
+                core.arbitrableWhitelistEnabled() && core.arbitrableWhitelistCount() == 2
+                    && d.optimisticAdapter != d.agreementAdapter && core.arbitrableWhitelist(d.optimisticAdapter)
+                    && core.arbitrableWhitelist(d.agreementAdapter)
+            );
+        }
     }
 
     function _proxy(string memory label, address proxy, address implementation) private view returns (uint256) {
@@ -359,12 +369,13 @@ contract CheckDisputes is DisputesConfig {
         StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
         HoneyApproveAndCallAdapter intents = HoneyApproveAndCallAdapter(d.approveAndCallAdapter);
         failures += _row("StakeRegistry Honey token", address(ledger.stakeToken()) == c.honey);
-        if (mode == Mode.PreSetup) {
+        if (mode != Mode.PostCutover) {
             failures += _row(
-                "StakeRegistry managers and depositors deferred until setup vote",
-                ledger.managerContextCount() == 0 && ledger.depositorCount() == 0 && !ledger.depositsStarted()
-                    && ledger.totalDeposited() == 0 && address(intents.honey()) == c.honey
-                    && address(intents.stakeRegistry()) == d.stakeRegistry
+                "StakeRegistry managers and depositors deferred until cutover",
+                ledger.managerContextCount() == 0 && ledger.depositorCount() == 0 && ledger.pendingManagerCount() == 0
+                    && (mode != Mode.PreSetup || (!ledger.depositsStarted() && ledger.totalDeposited() == 0))
+                    && ledger.stakeToken().balanceOf(d.stakeRegistry) >= ledger.totalDeposited()
+                    && address(intents.honey()) == c.honey && address(intents.stakeRegistry()) == d.stakeRegistry
                     && address(intents.manager()) == d.contentManager
             );
             return failures;
@@ -400,9 +411,10 @@ contract CheckDisputes is DisputesConfig {
                 && optimistic.openRulingFinalityDelay() == c.executor.finalityDelay
                 && keccak256(optimistic.automationCourtExtraData()) == keccak256(_optimisticExtraData(c))
         );
-        if (mode == Mode.PreSetup) {
+        if (mode != Mode.PostCutover) {
             failures += _row(
-                "Optimistic dispute requesters deferred until setup vote", optimistic.disputeRequesterCount() == 0
+                "Optimistic dispute requesters deferred and zero local disputes before cutover",
+                optimistic.disputeRequesterCount() == 0 && optimistic.nextLocalDisputeId() == 0
             );
         } else {
             failures += _row(
@@ -426,8 +438,8 @@ contract CheckDisputes is DisputesConfig {
                 && content.responseDuration() == c.content.responseDuration
                 && content.sideFundingTarget() == c.content.sideFundingTarget
                 && content.treasury() == c.content.treasury
-                && (mode == Mode.PreSetup
-                        ? content.intentExecutorCount() == 0
+                && (mode != Mode.PostCutover
+                        ? content.intentExecutorCount() == 0 && content.nextChallengeId() == 1
                         : content.intentExecutorCount() == 1 && content.intentExecutors(d.approveAndCallAdapter))
         );
         if (c.identity.useOptimisticIdentityRegistry) {
@@ -445,12 +457,13 @@ contract CheckDisputes is DisputesConfig {
         } else {
             failures += _row("Optimistic identity registry disabled", d.optimisticIdentityRegistry == address(0));
         }
+        OptimisticExecutor executor = OptimisticExecutor(payable(d.executor));
         failures += _row(
-            mode == Mode.PreSetup
-                ? "Executor agreement deferred until setup vote"
+            mode != Mode.PostCutover
+                ? "Executor agreement deferred and zero actions before cutover"
                 : "Executor agreement and arbitrator",
-            mode == Mode.PreSetup
-                ? OptimisticExecutor(payable(d.executor)).nextAgreementId() == 1
+            mode != Mode.PostCutover
+                ? executor.nextAgreementId() == 1 && executor.nextActionId() == 1 && executor.nextChallengeId() == 1
                 : _executorAgreementMatches(c, d)
         );
     }

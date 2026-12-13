@@ -134,23 +134,35 @@ contract GnosisDisputesCutoverRehearsal is Test {
         policy.keepers[0] = keeper;
         policy.minimumKeepers = 1;
         policy.minimumStake = config.human.minStake;
-        checker.check(configPath, d, CheckDisputes.Mode.PreSetup, policy);
 
-        BuildDisputesCutover.Verification memory setupVerification = abi.decode(
-            vm.parseJson(vm.readFile(vm.envString("CUTOVER_VERIFICATION"))), (BuildDisputesCutover.Verification)
-        );
+        string memory forkUrl = vm.envString("CUTOVER_FORK_URL");
+        uint256 setupBlock = vm.envUint("CUTOVER_SETUP_BLOCK");
+        uint256 enableBlock = vm.envUint("CUTOVER_ENABLE_BLOCK");
+        uint256 switchBlock = vm.envUint("CUTOVER_SWITCH_BLOCK");
+
+        vm.createSelectFork(forkUrl, setupBlock);
+        _rampParticipants();
+        checker.check(configPath, d, CheckDisputes.Mode.PreSetup, policy);
+        BuildDisputesCutover.Verification memory setupVerification =
+            builder.readVerification(vm.envString("CUTOVER_VERIFICATION_SETUP"));
         (bytes memory setupScript, BuildDisputesCutover.Action[] memory actions) =
             builder.build(config, d, legacy, BuildDisputesCutover.Phase.Setup, policy, setupVerification);
-        assertEq(actions.length, 15);
-        uint256 priorAction = _executeCutoverVote(setupScript);
+        assertEq(actions.length, 7);
+        assertEq(keccak256(setupScript), vm.envBytes32("CUTOVER_EXPECTED_SETUP_HASH"));
+        _executeCutoverVote(setupScript);
         console2.log("Fork-only setup EVMScript bytes");
         console2.logBytes(setupScript);
         assertTrue(IdentityRegistry(d.identityRegistry).isVerified(keeper));
         checker.check(configPath, d, CheckDisputes.Mode.PreCutover, policy);
+
+        vm.createSelectFork(forkUrl, enableBlock);
+        _rampParticipants();
+        checker.check(configPath, d, CheckDisputes.Mode.PreCutover, policy);
         BuildDisputesCutover.Verification memory enableVerification =
-            _verificationFor(builder, config, d, policy, setupVerification, BuildDisputesCutover.Phase.EnableStaking);
+            builder.readVerification(vm.envString("CUTOVER_VERIFICATION_ENABLE"));
         (bytes memory enableStaking,) =
             builder.build(config, d, legacy, BuildDisputesCutover.Phase.EnableStaking, policy, enableVerification);
+        assertEq(keccak256(enableStaking), vm.envBytes32("CUTOVER_EXPECTED_ENABLE_HASH"));
         _executeCutoverVote(enableStaking);
         console2.log("Fork-only enable-staking EVMScript bytes");
         console2.logBytes(enableStaking);
@@ -158,12 +170,16 @@ contract GnosisDisputesCutoverRehearsal is Test {
         checker.check(configPath, d, CheckDisputes.Mode.BeforeAgreementSwitch, policy);
         console2.log("PASS real Honey transfer and verified Keeper stake before the Agreement switch");
 
+        vm.createSelectFork(forkUrl, switchBlock);
+        _rampParticipants();
+        checker.check(configPath, d, CheckDisputes.Mode.BeforeAgreementSwitch, policy);
         BuildDisputesCutover.Verification memory switchVerification =
-            _verificationFor(builder, config, d, policy, setupVerification, BuildDisputesCutover.Phase.SwitchAgreement);
+            builder.readVerification(vm.envString("CUTOVER_VERIFICATION_SWITCH"));
         (bytes memory cutover, BuildDisputesCutover.Action[] memory switchActions) =
             builder.build(config, d, legacy, BuildDisputesCutover.Phase.SwitchAgreement, policy, switchVerification);
-        assertEq(switchActions.length, 2);
+        assertEq(switchActions.length, 10);
         assertEq(switchActions[0].target, d.readinessGuard);
+        assertEq(keccak256(cutover), vm.envBytes32("CUTOVER_EXPECTED_SWITCH_HASH"));
         uint256 snapshot = vm.snapshotState();
         vm.prank(keeper);
         KlerosCore(payable(d.core)).setStake(1, 0);
@@ -177,7 +193,7 @@ contract GnosisDisputesCutoverRehearsal is Test {
         console2.logBytes(cutover);
         console2.log("Fork-only switch EVMScript hash");
         console2.logBytes32(keccak256(cutover));
-        _executeCutoverVote(cutover);
+        uint256 priorAction = _executeCutoverVote(cutover);
 
         checker.check(configPath, d, CheckDisputes.Mode.PostCutover, policy);
         (,,, uint256 originalSetting,, bool closed,,,) = agreement.getAction(priorAction);
@@ -187,28 +203,6 @@ contract GnosisDisputesCutoverRehearsal is Test {
         console2.log("PASS real Decision Voting switched Agreement and the post-cutover checker passed");
         _challengeAndResolve(d, config);
         console2.log("PASS real Agreement challenge, native Dispute and ruling zero");
-    }
-
-    function _verificationFor(
-        BuildDisputesCutover builder,
-        DisputesConfig.Config memory config,
-        DisputesConfig.Deployment memory d,
-        DisputesReadiness.Policy memory policy,
-        BuildDisputesCutover.Verification memory base,
-        BuildDisputesCutover.Phase phase
-    ) private pure returns (BuildDisputesCutover.Verification memory v) {
-        bytes32 ctx = builder.verificationContext(config, d, policy, base.startNonce, phase);
-        bytes32 outHash =
-            keccak256(abi.encode(base.blockHash, base.blockNumber, ctx, true, base.rngRuntimeHash, base.startNonce));
-        v = BuildDisputesCutover.Verification({
-            blockHash: base.blockHash,
-            blockNumber: base.blockNumber,
-            context: ctx,
-            outputHash: outHash,
-            passed: true,
-            rngRuntimeHash: base.rngRuntimeHash,
-            startNonce: base.startNonce
-        });
     }
 
     function _readLegacy() private {

@@ -8,7 +8,7 @@
    the deployed script name and chain ID.
 
    ```sh
-   npm run verify:sourcify -- 'broadcast/<Script>.s.sol/<chainId>/run-latest.json'
+   npm run verify:sourcify -- --bindings "$PROXY_BINDINGS" 'broadcast/<Script>.s.sol/<chainId>/run-latest.json'
    ```
 
    The publisher checks the script deployments, CREATE and CREATE2 children
@@ -16,6 +16,11 @@
    address it compares on-chain runtime bytecode against the local compiled
    artifacts in `out/` and only marks a row `published` when Sourcify reports an
    `exact_match` matching the local contract identifier and compiler version.
+   Because `KlerosCoreProxy`, `SortitionModuleProxy` and `DisputeKitClassicProxy`
+   compile to identical runtime bytecode, pass `--bindings <file>` (written by
+   `verify-deployment.mjs --proxy-bindings <file>`) so the publisher resolves
+   those three proxies by their verified role, expected implementation and
+   creation initializer while failing closed on any other ambiguity.
    You can also pass a JSON file containing a list of
    `{"name":"…","address":"0x…"}` entries, on its own or alongside the broadcast
    file. Use the same chain for every input.
@@ -81,23 +86,27 @@ each vote submission and execution.
    implementation and zero admin/beacon slots, disabled implementation
    initializers, `BlockHashRNG` runtime and idle state, zero enrolled Keepers,
    no unexpected token approvals, and matching configuration.
-2. Execute vote 1 (`setup`) while staking stays paused. The DAO installs
-   sortition weighting, sets Human Disputes eligibility, creates Automation
-   Disputes, sets Honey as the staking and accepted fee token, allowlists the
-   optimistic and Agreement adapters, creates the executor agreement, wires the
-   intent adapter, StakeRegistry and optimistic dispute requesters, sets the
-   randomness consumer to sortition, and enrolls the approved initial Keepers.
-   Run `CheckDisputes` in `pre-cutover` mode on real state before vote 2.
+2. Execute vote 1 (`setup`) while staking stays paused and case intake stays
+   closed. The DAO installs sortition weighting, sets Human Disputes eligibility,
+   creates Automation Disputes, sets Honey as the staking and accepted fee token,
+   sets the randomness consumer to sortition, and enrolls the approved initial
+   Keepers. Run `verify-deployment.mjs` and `CheckDisputes` in `pre-cutover` mode
+   on real state before vote 2.
 3. The DAO calls `unpause()` on the core in a separate vote (`enable-staking`).
-   Verify that enough eligible Keepers have staked and can draw, vote and
-   participate in appeals before redirecting Agreement traffic. Run
-   `CheckDisputes` in `before-agreement-switch` mode.
-4. Put the readiness guard immediately before
-   `changeSetting(adapter, false, title, content)` in the Agreement switch vote
-   (`switch-agreement`). Members re-sign the Agreement after the setting changes.
-   Existing actions keep their previous setting. Keep their prior arbitrator
-   available for open cases, collateral returns and withdrawals. Run
-   `CheckDisputes` in `post-cutover` mode.
+   Case intake remains closed while Keepers stake. Verify that enough eligible
+   Keepers have staked before opening intake and redirecting Agreement traffic.
+   Run `verify-deployment.mjs` and `CheckDisputes` in `before-agreement-switch`
+   mode.
+4. Put the readiness guard first in vote 3 (`switch-agreement`), followed in the
+   same payload by allowlisting the optimistic and Agreement adapters, creating
+   the executor agreement, wiring the intent adapter, StakeRegistry and
+   optimistic dispute requesters, and calling
+   `changeSetting(adapter, false, title, content)`. Optimistic actions, content
+   challenges and new Agreement actions open at the switch. Members re-sign the
+   Agreement after the setting changes. Existing actions keep their previous
+   setting. Keep their prior arbitrator available for open cases, collateral
+   returns and withdrawals. Run `verify-deployment.mjs` and `CheckDisputes` in
+   `post-cutover` mode.
 
 ### Pay for disputes
 
@@ -144,23 +153,30 @@ Save the verifier JSON outputs and checker tables with the deployment record.
 The `pre-setup` check expects DAO ownership with zero pending owner on every
 owned contract, paused staking, zero allowlists, no enrolled listed Keepers and
 deferred setup wiring before vote 1. The `pre-cutover` check expects configured
-policies, allowlists and adapters, approved Keepers verified and self-linked,
-paused staking, fully backed ledger deposits, an empty delayed stake queue, no
-stake and the incumbent Agreement setting. Members can schedule executor actions
-and open content challenges during this stage. The `before-agreement-switch`
-check expects DAO ownership, active staking with frozen weighting and the
-incumbent setting. The `post-cutover` check expects enabled staking, a frozen
-weighting strategy and the new Agreement setting. It allows stake and
-application activity. All modes verify DAO ownership with zero pending owner,
-proxy implementation, admin and beacon slots, disabled implementation
-initializers, guardian, `BlockHashRNG` direct code, owner, consumer, positive
-lookahead and pre-cutover idle state, sortition phase and zero outstanding draws
-before cutover, fees, readiness guard bytecode, listed Keeper enrollment and
-self-links, and that no deployer or other EOA holds a checked protocol role.
-Code and creation provenance, non-enumerable `IdentityRegistry` exclusivity,
-upgrade/role history and arbitrary-spender `Approval` reconciliation are checked
-by `script/cutover/verify-deployment.mjs` from each contract's creation block to
-the pinned finalized block. The round-zero optimistic fee has to fit within each
+policies, staking/fee token and randomness consumer, approved Keepers verified
+and self-linked, paused staking, deferred case intake (zero allowlists, zero
+executor agreements, zero adapter requesters, zero StakeRegistry managers or
+depositors), zero cases and draws, backed ledger deposits, an empty delayed stake
+queue, no stake and the incumbent Agreement setting. The `before-agreement-switch`
+check expects DAO ownership, active staking with frozen weighting, deferred case
+intake, zero cases and draws, and the incumbent setting. The `post-cutover` check
+expects enabled staking, a frozen weighting strategy, wired case intake and the
+new Agreement setting. It allows stake and application activity. All modes verify
+DAO ownership with zero pending owner, proxy implementation, admin and beacon
+slots, disabled implementation initializers, guardian, `BlockHashRNG` direct code,
+owner, consumer, positive lookahead and pre-cutover idle state, sortition phase
+and zero outstanding draws or cases before cutover, fees, readiness guard
+bytecode, listed Keeper enrollment and self-links, and that no deployer or other
+EOA holds a checked protocol role. Eventless owner-only setters (such as
+`changeGuardian`, `changePinakion`, `changeSortitionModule`, `changeRatesConverter`,
+`changeArbitrableWhitelistEnabled`, `SortitionModule` parameter setters, and
+`BlockHashRNG` owner/consumer setters) are covered by these current-state checks.
+Code and creation provenance, canonical config/legacy binding, finality
+enforcement, non-enumerable `IdentityRegistry` exclusivity, ABI-derived
+upgrade/role history (checking evidence of a DAO transaction) and
+arbitrary-spender `Approval` reconciliation are checked by
+`script/cutover/verify-deployment.mjs` from each contract's creation block to the
+pinned finalized block. The round-zero optimistic fee has to fit within each
 relevant configured bond and the content side target. Recheck fees against bonds
 before changing the rate, Keeper count or policy.
 

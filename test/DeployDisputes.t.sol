@@ -128,6 +128,7 @@ contract DeployDisputesTest is Test {
 
         _configureAsDao(c, d, address(this));
         checker.check(CONFIG, d, CheckDisputes.Mode.PreCutover, policy);
+        _assertIntakeRefusedBeforeSwitch(c, d);
 
         DisputesDaoFixture(c.dao).execute(d.core, abi.encodeCall(KlerosCore.unpause, ()));
 
@@ -137,6 +138,7 @@ contract DeployDisputesTest is Test {
         core.setStake(1, c.human.minStake);
         assertTrue(SortitionModule(d.sortition).stakingStarted());
         checker.check(CONFIG, d, CheckDisputes.Mode.BeforeAgreementSwitch, policy);
+        _assertIntakeRefusedBeforeSwitch(c, d);
         _switchAgreement(c, d);
         assertEq(IDisputesAgreementSettings(c.agreement.app).getCurrentSettingId(), 1);
         checker.check(CONFIG, d, CheckDisputes.Mode.PostCutover, policy);
@@ -221,6 +223,45 @@ contract DeployDisputesTest is Test {
         );
         dao.execute(d.core, abi.encodeCall(KlerosCore.changePinakion, (CoreToken(c.honey))));
         dao.execute(d.core, abi.encodeCall(KlerosCore.changeAcceptedFeeTokens, (CoreToken(c.honey), true)));
+        dao.execute(c.rng, abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)));
+        if (!c.identity.useOptimisticIdentityRegistry) {
+            address[] memory accounts = new address[](1);
+            accounts[0] = keeper;
+            dao.execute(d.identityRegistry, abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)));
+        }
+    }
+
+    function _assertIntakeRefusedBeforeSwitch(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d)
+        private
+    {
+        address[] memory targets = new address[](1);
+        uint256[] memory values = new uint256[](1);
+        bytes[] memory calls = new bytes[](1);
+        targets[0] = c.honey;
+        calls[0] = abi.encodeCall(IERC20.balanceOf, (address(this)));
+        vm.expectRevert(OptimisticExecutor.ActionNotFound.selector);
+        OptimisticExecutor(payable(d.executor)).scheduleAction(1, targets, values, calls, "Before cutover");
+
+        vm.expectRevert(StakeRegistry.NotManager.selector);
+        ContentChallengeManager(d.contentManager)
+            .openChallenge(keccak256("content"), keccak256("case"), address(0xBEEF), "Before cutover");
+
+        vm.expectRevert(KlerosOptimisticArbitratorAdapter.RequesterOnly.selector);
+        KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).createDispute(2, "", address(this), 0);
+
+        vm.expectRevert();
+        SortitionModule(d.sortition).passPhase();
+
+        vm.expectRevert();
+        BlockHashRNG(c.rng).requestRandomness();
+
+        assertEq(BlockHashRNG(c.rng).requestTimestamp(), 0);
+        assertEq(SortitionModule(d.sortition).randomNumber(), 0);
+        assertEq(SortitionModule(d.sortition).disputesWithoutJurors(), 0);
+    }
+
+    function _switchAgreement(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d) private {
+        DisputesDaoFixture dao = DisputesDaoFixture(c.dao);
         dao.execute(d.core, abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.optimisticAdapter, true)));
         dao.execute(d.core, abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.agreementAdapter, true)));
         dao.execute(
@@ -279,23 +320,13 @@ contract DeployDisputesTest is Test {
                 )
             );
         }
-        dao.execute(c.rng, abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)));
-        if (!c.identity.useOptimisticIdentityRegistry) {
-            address[] memory accounts = new address[](1);
-            accounts[0] = keeper;
-            dao.execute(d.identityRegistry, abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)));
-        }
-    }
-
-    function _switchAgreement(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d) private {
-        DisputesDaoFixture(c.dao)
-            .execute(
-                c.agreement.app,
-                abi.encodeCall(
-                    IDisputesAgreementSettings.changeSetting,
-                    (d.agreementAdapter, false, c.agreement.title, c.agreement.content)
-                )
-            );
+        dao.execute(
+            c.agreement.app,
+            abi.encodeCall(
+                IDisputesAgreementSettings.changeSetting,
+                (d.agreementAdapter, false, c.agreement.title, c.agreement.content)
+            )
+        );
     }
 
     function _installFixtures() private {

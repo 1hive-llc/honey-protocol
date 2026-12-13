@@ -15,14 +15,10 @@ and ACL grants in place.
 2. Set eligibility and parameters for Human Disputes (policy 1).
 3. Create Automation Disputes (policy 2) under Human Disputes.
 4. Set Honey as the Disputes staking token and accepted fee token.
-5. Allowlist the optimistic arbitrator adapter and Agreement adapter in Disputes core.
-6. Create the optimistic executor agreement.
-7. Authorize the Honey approve-and-call adapter in ContentChallengeManager and StakeRegistry.
-8. Authorize ContentChallengeManager on StakeRegistry.
-9. Authorize ContentChallengeManager and OptimisticExecutor on the optimistic arbitrator adapter.
-10. Authorize the sortition proxy as the consumer of the DAO-owned randomness provider.
-11. Enroll the approved Keeper addresses listed alongside the payload. Link each
-    address to its own identity. Staking stays paused during this vote.
+5. Authorize the sortition proxy as the consumer of the DAO-owned randomness provider.
+6. Enroll the approved Keeper addresses listed alongside the payload. Link each
+   address to its own identity. Staking stays paused and case intake stays closed
+   during this vote.
 
 Decision Voting holds authority from creation to upgrade the core, sortition and
 Classic kit, pause staking or arbitration, and make arbitrary owner calls from the
@@ -35,15 +31,22 @@ Existing case and lock rules still apply.
 
 **Enable staking (vote 2)**
 
-1. Enable staking in Disputes.
+1. Enable staking in Disputes. Case intake remains closed until Keepers are staked
+   and vote 3 executes.
 
-**Switch the Agreement (vote 3)**
+**Open case intake and switch the Agreement (vote 3)**
 
 1. Require the approved minimum number of eligible Keepers and amount of
    eligible stake at execution.
-2. Create an Agreement setting that uses the new Disputes adapter for future
+2. Allowlist the optimistic arbitrator adapter and Agreement adapter in Disputes core.
+3. Create the optimistic executor agreement.
+4. Authorize the Honey approve-and-call adapter in ContentChallengeManager and StakeRegistry.
+5. Authorize ContentChallengeManager on StakeRegistry.
+6. Authorize ContentChallengeManager and OptimisticExecutor on the optimistic arbitrator adapter.
+7. Create an Agreement setting that uses the new Disputes adapter for future
    actions. Retain the Community Covenant title and content and keep the cashier disabled.
 
+Optimistic actions, content challenges and new Agreement actions open at the switch.
 Members must re-sign the Agreement before opening new proposals or decisions
 after the switch.
 
@@ -88,24 +91,30 @@ Run `verify-deployment.mjs`, `CheckDisputes`, and `BuildDisputesCutover` at the
 same pinned finalized block immediately before submitting each vote and again
 immediately before executing it. Cross-check `verify-deployment.mjs` and
 `CheckDisputes` against a second independent public RPC at the same block height
-and confirm the verification JSON outputs match byte for byte. Pass the verified
-JSON via `CUTOVER_VERIFICATION` to `BuildDisputesCutover` (and pass the voted
-script hash via `CUTOVER_EXPECTED_SCRIPT_HASH` before execution). Run the
-verifier and checker again after vote 1 and before building vote 2; the DAO owns
-the configured stack and staking is still paused.
+and confirm the verification JSON outputs match byte for byte. Before submission,
+the reviewer independently runs `BuildDisputesCutover --sig "review()"` to derive
+and retain the expected payload hash. Pass the verified JSON via
+`CUTOVER_VERIFICATION` and the reviewer's expected hash via
+`CUTOVER_EXPECTED_SCRIPT_HASH` (required and non-empty) to `BuildDisputesCutover`
+at submission and again before execution. Run the verifier and checker again after
+vote 1 and before building vote 2; the DAO owns the configured stack, staking is
+still paused, and case intake remains closed.
 
 ```sh
 node script/cutover/verify-deployment.mjs \
-  --config "$DISPUTES_CONFIG" --addresses "$DISPUTES_ADDRESSES" \
-  --policy "$CUTOVER_READINESS_CONFIG" --deployer "$DEPLOYER" \
-  --start-nonce "$START_NONCE" --tx-hashes "$DEPLOY_TX_HASHES" \
-  --block "$PINNED_BLOCK" --mode "$CHECK_MODE" --rpc-url "$RPC_URL" \
+  --config "$DISPUTES_CONFIG" --legacy "$CUTOVER_LEGACY_CONFIG" \
+  --addresses "$DISPUTES_ADDRESSES" --policy "$CUTOVER_READINESS_CONFIG" \
+  --deployer "$DEPLOYER" --start-nonce "$START_NONCE" \
+  --tx-hashes "$DEPLOY_TX_HASHES" --block "$PINNED_BLOCK" \
+  --mode "$CHECK_MODE" --rpc-url "$RPC_URL" \
+  --proxy-bindings "$PROXY_BINDINGS" \
   > "$CUTOVER_VERIFICATION"
 node script/cutover/verify-deployment.mjs \
-  --config "$DISPUTES_CONFIG" --addresses "$DISPUTES_ADDRESSES" \
-  --policy "$CUTOVER_READINESS_CONFIG" --deployer "$DEPLOYER" \
-  --start-nonce "$START_NONCE" --tx-hashes "$DEPLOY_TX_HASHES" \
-  --block "$PINNED_BLOCK" --mode "$CHECK_MODE" --rpc-url "$SECOND_RPC" \
+  --config "$DISPUTES_CONFIG" --legacy "$CUTOVER_LEGACY_CONFIG" \
+  --addresses "$DISPUTES_ADDRESSES" --policy "$CUTOVER_READINESS_CONFIG" \
+  --deployer "$DEPLOYER" --start-nonce "$START_NONCE" \
+  --tx-hashes "$DEPLOY_TX_HASHES" --block "$PINNED_BLOCK" \
+  --mode "$CHECK_MODE" --rpc-url "$SECOND_RPC" \
   > "$CUTOVER_VERIFICATION.second"
 cmp "$CUTOVER_VERIFICATION" "$CUTOVER_VERIFICATION.second"
 
@@ -113,7 +122,12 @@ DISPUTES_CHECK_MODE="$CHECK_MODE" forge script script/CheckDisputes.s.sol:CheckD
   --rpc-url "$RPC_URL" --fork-block-number "$PINNED_BLOCK" --no-storage-caching
 DISPUTES_CHECK_MODE="$CHECK_MODE" forge script script/CheckDisputes.s.sol:CheckDisputes \
   --rpc-url "$SECOND_RPC" --fork-block-number "$PINNED_BLOCK" --no-storage-caching
+# Reviewer independently derives the expected payload hash before submission:
 CUTOVER_PHASE="$PHASE" forge script script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover \
+  --sig 'review()' --rpc-url "$RPC_URL" --fork-block-number "$PINNED_BLOCK" --no-storage-caching
+# Submission and execution both require CUTOVER_EXPECTED_SCRIPT_HASH:
+CUTOVER_PHASE="$PHASE" CUTOVER_EXPECTED_SCRIPT_HASH="$EXPECTED_HASH" \
+  forge script script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover \
   --rpc-url "$RPC_URL" --fork-block-number "$PINNED_BLOCK" --no-storage-caching
 ```
 
@@ -125,33 +139,46 @@ Resolve any difference or failed check before proceeding.
 
 `verify-deployment.mjs` establishes code and creation provenance from the
 deployment's own transactions and the pinned build in `out/`: consecutive
-succeeded CREATE transactions from the deployer starting at `--start-nonce`,
-matching derived CREATE addresses, byte-for-byte creation inputs (including
-constructor arguments and proxy initializer calldata), byte-for-byte deployed
-runtime bytecode with expected immutables for every proxy, implementation,
-direct contract and `BlockHashRNG`, no upgrades and no ownership or role changes
-outside DAO-executed transactions from each contract's creation block through
-the pinned finalized block, exact `IdentityRegistry` enrollment and self-link
-reconciliation against `CUTOVER_READINESS_CONFIG`, and `Approval` event
-reconciliation from each stack contract's creation for every spender (requiring
-zero lingering allowances while permitting transient protocol-internal member
-activity).
+succeeded CREATE transactions from the deployer starting at `--start-nonce`
+(preserved as an exact integer), matching derived CREATE addresses, byte-for-byte
+creation inputs (including constructor arguments and proxy initializer calldata),
+byte-for-byte deployed runtime bytecode with expected immutables for every proxy,
+implementation, direct contract and `BlockHashRNG`, finality enforcement (rejecting
+null, malformed or insufficient finalized blocks and recording `finalized` in the
+report), canonical digests of the complete approved config and legacy inputs
+(including Automation policy and executor agreement terms), zero cases and draws
+with closed intake before cutover, no upgrades and no covered ownership or role
+events (derived from compiled ABIs, including `AcceptedFeeToken`, `CourtCreated`
+and `CourtModified`) outside transactions showing evidence of a DAO transaction
+(top-level DAO destination or DAO `ExecuteVote` event in the receipt, which is
+evidence of a DAO transaction rather than proof of call ancestry), exact
+`IdentityRegistry` enrollment and self-link reconciliation against
+`CUTOVER_READINESS_CONFIG`, and `Approval` event reconciliation from each stack
+contract's creation for every spender (requiring zero lingering allowances while
+permitting transient protocol-internal member activity).
 
 `CheckDisputes` verifies current on-chain state at the pinned block: DAO
 ownership with zero pending owner across all owned contracts, proxy
 implementation, admin and beacon slots, disabled implementation initializers,
 `BlockHashRNG` direct code, owner, consumer, positive lookahead and pre-cutover
-idle state, sortition phase and zero outstanding draws before cutover, readiness
-guard bytecode, exact configuration matching the config file, policy-listed
-Keeper verification and self-links, and that neither the deployer nor any other
-EOA holds a checked protocol role. Non-enumerable `IdentityRegistry` exclusivity
-and arbitrary spender approvals are covered by `verify-deployment.mjs` event
-reconciliation rather than by snapshot getters alone. The builder requires
-`CUTOVER_VERIFICATION` matched to the pinned block, RNG runtime hash, context
-and phase, verifies the Kernel, ACL, existing Decision Voting permission,
-disputable app links, and the incumbent setting, and optionally checks
-`CUTOVER_EXPECTED_SCRIPT_HASH` at execution. Compare the legacy inputs with the
-public manifest.
+idle state, sortition phase and zero outstanding draws or cases before cutover,
+deferred case intake before vote 3, readiness guard bytecode, exact configuration
+matching the config file, policy-listed Keeper verification and self-links, and
+that neither the deployer nor any other EOA holds a checked protocol role.
+Owner-only setters that emit no event (`KlerosCore.changeGuardian`,
+`changePinakion`, `changeJurorProsecutionModule`, `changeRatesConverter`,
+`changeSortitionModule`, `changeJurorNft`, `changeArbitrableWhitelistEnabled`,
+`SortitionModule.changeCore`, `changeMinStakingTime`, `changeMaxDrawingTime`,
+`changeRandomNumberGenerator`, `changeMaxStakePerJuror`, `changeMaxTotalStaked`,
+`DisputeKitClassic.changeCore`, and external `BlockHashRNG.changeOwner` /
+`changeConsumer`) are verified through these current-state checks; non-enumerable
+`IdentityRegistry` exclusivity and arbitrary spender approvals are covered by
+`verify-deployment.mjs` event reconciliation. The builder requires a finalized
+`CUTOVER_VERIFICATION` matched to the pinned block, RNG runtime hash, complete
+config and legacy digests, exact starting nonce and phase, verifies the Kernel,
+ACL, existing Decision Voting permission, disputable app links, and the incumbent
+setting, and requires `CUTOVER_EXPECTED_SCRIPT_HASH` at both submission and
+execution. Compare the legacy inputs with the public manifest.
 
 Build `switch-agreement` once the approved Keepers meet the thresholds. Its
 first on-chain action checks readiness again, including if a third party

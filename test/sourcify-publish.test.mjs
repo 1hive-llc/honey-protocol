@@ -241,3 +241,149 @@ test('rejects a broadcast from a different chain before any address lookup', asy
   await assert.rejects(main([broadcast], mocked.options), /Broadcast chain ID does not match RPC_URL chain 100/);
   assert.deepEqual(mocked.requests, [['eth_chainId']]);
 });
+
+test('resolves real identical proxy runtimes only with verified role, implementation and initializer bindings', async t => {
+  const { readFileSync } = await import('node:fs');
+  const { write } = fixture(t);
+  const loadReal = (rel) => JSON.parse(readFileSync(`out/${rel}`, 'utf8'));
+  const specs = [
+    {
+      role: 'core',
+      name: 'KlerosCoreProxy',
+      proxyAddr: '0x1000000000000000000000000000000000000001',
+      implAddr: '0x2000000000000000000000000000000000000001',
+      proxyArtifact: loadReal('KlerosProxies.sol/KlerosCoreProxy.json'),
+      implArtifact: loadReal('KlerosCore.sol/KlerosCore.json'),
+      contract: 'vendor/kleros-v2/contracts/src/proxy/KlerosProxies.sol:KlerosCoreProxy',
+      implContract: 'vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol:KlerosCore',
+      initializer: '0x6b481a9b' + '00'.repeat(32),
+      txHash: '0x' + 'a1'.repeat(32),
+    },
+    {
+      role: 'sortition',
+      name: 'SortitionModuleProxy',
+      proxyAddr: '0x1000000000000000000000000000000000000002',
+      implAddr: '0x2000000000000000000000000000000000000002',
+      proxyArtifact: loadReal('KlerosProxies.sol/SortitionModuleProxy.json'),
+      implArtifact: loadReal('SortitionModule.sol/SortitionModule.json'),
+      contract: 'vendor/kleros-v2/contracts/src/proxy/KlerosProxies.sol:SortitionModuleProxy',
+      implContract: 'vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol:SortitionModule',
+      initializer: '0x7eab309e' + '00'.repeat(32),
+      txHash: '0x' + 'a2'.repeat(32),
+    },
+    {
+      role: 'disputeKit',
+      name: 'DisputeKitClassicProxy',
+      proxyAddr: '0x1000000000000000000000000000000000000003',
+      implAddr: '0x2000000000000000000000000000000000000003',
+      proxyArtifact: loadReal('KlerosProxies.sol/DisputeKitClassicProxy.json'),
+      implArtifact: loadReal('DisputeKitClassic.sol/DisputeKitClassic.json'),
+      contract: 'vendor/kleros-v2/contracts/src/proxy/KlerosProxies.sol:DisputeKitClassicProxy',
+      implContract: 'vendor/kleros-v2/contracts/src/arbitration/dispute-kits/DisputeKitClassic.sol:DisputeKitClassic',
+      initializer: '0xc0c53b8b' + '00'.repeat(32),
+      txHash: '0x' + 'a3'.repeat(32),
+    },
+  ];
+  // Confirm the three real proxy artifacts share identical runtime bytecode.
+  assert.equal(new Set(specs.map((s) => s.proxyArtifact.deployedBytecode.object)).size, 1);
+
+  const encodeArgs = (implAddr, initHex) => {
+    const raw = initHex.slice(2);
+    return implAddr.slice(2).padStart(64, '0')
+      + '0'.repeat(62) + '40'
+      + (raw.length / 2).toString(16).padStart(64, '0')
+      + raw.padEnd(Math.ceil(raw.length / 64) * 64, '0');
+  };
+
+  const listFile = write('real-proxies.json', specs.map((s) => ({ name: s.name, address: s.proxyAddr })));
+  const bindingsFile = write('proxy-bindings.json', specs.map((s) => ({
+    role: s.role,
+    address: s.proxyAddr,
+    implementation: s.implAddr,
+    contract: s.contract,
+    initializer: s.initializer,
+    txHash: s.txHash,
+  })));
+
+  const buildFetch = ({ overrideImpl, overrideTxInput, overridePublished } = {}) => {
+    const implMap = new Map(specs.map((s) => [s.proxyAddr, overrideImpl?.[s.role] ?? s.implAddr]));
+    const codeMap = new Map();
+    const txMap = new Map();
+    const pubMap = new Map();
+    for (const s of specs) {
+      codeMap.set(s.proxyAddr, s.proxyArtifact.deployedBytecode.object);
+      codeMap.set(s.implAddr, s.implArtifact.deployedBytecode.object);
+      txMap.set(s.txHash, {
+        to: null,
+        input: overrideTxInput?.[s.role] ?? (s.proxyArtifact.bytecode.object + encodeArgs(s.implAddr, s.initializer)),
+      });
+      pubMap.set(s.proxyAddr, overridePublished?.[s.role] ?? {
+        match: 'exact_match',
+        compilation: { fullyQualifiedName: s.contract, compilerVersion: s.proxyArtifact.metadata.compiler.version },
+      });
+      pubMap.set(s.implAddr, {
+        match: 'exact_match',
+        compilation: { fullyQualifiedName: s.implContract, compilerVersion: s.implArtifact.metadata.compiler.version },
+      });
+    }
+    return async (url, options) => {
+      if (url === rpcUrl) {
+        const { method, params } = JSON.parse(options.body);
+        if (method === 'eth_chainId') return Response.json({ result: '0x64' });
+        if (method === 'eth_getStorageAt') {
+          const implAddr = implMap.get(params[0])?.slice(2) ?? '';
+          return Response.json({ result: '0x' + implAddr.padStart(64, '0') });
+        }
+        if (method === 'eth_getCode') return Response.json({ result: codeMap.get(params[0]) ?? '0x' });
+        if (method === 'eth_getTransactionByHash') return Response.json({ result: txMap.get(params[0]) ?? null });
+        throw new Error('Unexpected RPC method: ' + method);
+      }
+      const address = new URL(url).pathname.split('/').at(-1);
+      return Response.json(pubMap.get(address) ?? { match: null });
+    };
+  };
+
+  // 1. Without bindings, all three proxies fail closed.
+  let table = '';
+  assert.equal(await main(['--check', listFile], {
+    rpcUrl, artifactsDir: 'out', output: (v) => { table = v; }, fetch: buildFetch(),
+  }), 1);
+  assert.equal(table.match(/Multiple artifacts match runtime bytecode/g)?.length, 3);
+
+  // 2. With verified bindings, all three proxies and their implementations pass.
+  assert.equal(await main(['--check', '--bindings', bindingsFile, listFile], {
+    rpcUrl, artifactsDir: 'out', output: (v) => { table = v; }, fetch: buildFetch(),
+  }), 0);
+  assert.equal(table.match(/published/g)?.length, 6);
+
+  // 3. Mismatched implementation slot fails closed.
+  assert.equal(await main(['--check', '--bindings', bindingsFile, listFile], {
+    rpcUrl, artifactsDir: 'out', output: (v) => { table = v; },
+    fetch: buildFetch({ overrideImpl: { core: specs[1].implAddr } }),
+  }), 1);
+  assert.match(table, /Proxy implementation does not match verified binding/);
+
+  // 4. Mismatched creation initializer input fails closed.
+  assert.equal(await main(['--check', '--bindings', bindingsFile, listFile], {
+    rpcUrl, artifactsDir: 'out', output: (v) => { table = v; },
+    fetch: buildFetch({ overrideTxInput: { sortition: specs[1].proxyArtifact.bytecode.object + '00' } }),
+  }), 1);
+  assert.match(table, /Proxy creation input does not match verified initializer/);
+
+  // 5. Wrong published FQN for a bound proxy fails closed.
+  assert.equal(await main(['--check', '--bindings', bindingsFile, listFile], {
+    rpcUrl, artifactsDir: 'out', output: (v) => { table = v; },
+    fetch: buildFetch({
+      overridePublished: {
+        disputeKit: {
+          match: 'exact_match',
+          compilation: {
+            fullyQualifiedName: specs[0].contract,
+            compilerVersion: specs[2].proxyArtifact.metadata.compiler.version,
+          },
+        },
+      },
+    }),
+  }), 1);
+  assert.match(table, /published contract mismatch/);
+});

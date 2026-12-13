@@ -3,7 +3,10 @@ import { actor, anvil, cast, deployStack, fixtureConfig, writeJson } from './dis
 
 const [endpoint, directory] = process.argv.slice(2);
 const node = anvil(endpoint, directory);
-const { CUTOVER_AGREEMENT, CUTOVER_DECISION, CUTOVER_HONEY, CUTOVER_CELESTE, CUTOVER_POOL, CUTOVER_WRAPPED_NATIVE } = process.env;
+const {
+  CUTOVER_ACL, CUTOVER_CONVICTION, CUTOVER_DECISION, CUTOVER_KERNEL,
+  CUTOVER_AGREEMENT, CUTOVER_HONEY, CUTOVER_CELESTE, CUTOVER_POOL, CUTOVER_WRAPPED_NATIVE,
+} = process.env;
 const bootstrap = actor('Fork-only randomness deployer');
 const keeper = actor('Fork-only Keeper');
 const zero = '0x' + '0'.repeat(40);
@@ -24,9 +27,89 @@ Object.assign(config, {
 });
 config.agreement = { app: CUTOVER_AGREEMENT, content, previousArbitrator: arbitrator, previousSettingId: id, title };
 config.content.treasury = CUTOVER_POOL;
-const deployment = await deployStack(node, directory, config, {
-  keepers: [keeper], minimumKeepers: 1, minimumStake: String(config.human.minStake),
-});
-const verification = await deployment.verify('pre-setup', deployment.blockNumber);
-writeJson(resolve(directory, 'verification.json'), verification);
-process.stdout.write(keeper + ' ' + String(deployment.blockNumber) + '\n');
+const legacy = {
+  acl: CUTOVER_ACL,
+  convictionVoting: CUTOVER_CONVICTION,
+  decisionVoting: CUTOVER_DECISION,
+  kernel: CUTOVER_KERNEL,
+};
+const policy = { keepers: [keeper], minimumKeepers: 1, minimumStake: String(config.human.minStake) };
+const deployment = await deployStack(node, directory, config, policy, legacy);
+
+function reviewPhase(phase, verificationFile, blockNumber) {
+  const out = node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+    ['--sig', 'review()', '--fork-block-number', String(blockNumber)], {
+      DISPUTES_CONFIG: deployment.configFile,
+      DISPUTES_ADDRESSES: deployment.addressesFile,
+      CUTOVER_LEGACY_CONFIG: deployment.legacyFile,
+      CUTOVER_READINESS_CONFIG: deployment.policyFile,
+      CUTOVER_VERIFICATION: verificationFile,
+      CUTOVER_PHASE: phase,
+    });
+  const match = out.match(/^\s*EVMScript\s*\n\s*(0x[0-9a-f]+)\s*\n\s*EVMScript hash\s*\n\s*(0x[0-9a-f]{64})/mi);
+  if (!match) throw new Error('Could not parse BuildDisputesCutover review output for ' + phase);
+  return { script: match[1], hash: match[2].toLowerCase() };
+}
+
+async function executeVoteOnAnvil(script) {
+  const submitter = actor('Fork-only rehearsal submitter');
+  await node.unlock(submitter);
+  await node.unlock(CUTOVER_POOL);
+  const [, req] = JSON.parse(cast(['abi-decode', '--json', 'f()(bool,uint256)',
+    await node.call('eth_call', { to: CUTOVER_AGREEMENT, data: cast(['calldata', 'getDisputableInfo(address)', CUTOVER_DECISION]) }, 'latest')]));
+  const [,, submitterAmount] = JSON.parse(cast(['abi-decode', '--json', 'f()(address,uint64,uint256,uint256)',
+    await node.call('eth_call', { to: CUTOVER_AGREEMENT, data: cast(['calldata', 'getCollateralRequirement(address,uint256)', CUTOVER_DECISION, String(req)]) }, 'latest')]));
+  const staking = process.env.CUTOVER_STAKING;
+  node.send(CUTOVER_POOL, [CUTOVER_HONEY, 'transfer(address,uint256)', submitter, String(BigInt(submitterAmount) * 2n)]);
+  node.send(submitter, [CUTOVER_HONEY, 'approve(address,uint256)', staking, String(submitterAmount)]);
+  node.send(submitter, [staking, 'stake(uint256,bytes)', String(submitterAmount), '0x']);
+  node.send(submitter, [staking, 'allowManager(address,uint256,bytes)', CUTOVER_AGREEMENT, String(submitterAmount), '0x']);
+  node.send(submitter, [CUTOVER_AGREEMENT, 'sign(uint256)', String(id)]);
+  const voteId = node.read([CUTOVER_DECISION, 'votesLength()(uint256)']).split(' ')[0];
+  node.send(submitter, [CUTOVER_DECISION, 'newVote(bytes,bytes)', script, '0x466f726b']);
+  node.send(CUTOVER_POOL, [CUTOVER_DECISION, 'vote(uint256,bool)', voteId, 'true']);
+  const [,,,,,, setting] = JSON.parse(cast(['abi-decode', '--json',
+    'f()(uint256,uint256,uint256,uint64,uint64,uint8,uint256,uint256,uint64,uint64,uint64,uint8,bytes32)',
+    await node.call('eth_call', { to: CUTOVER_DECISION, data: cast(['calldata', 'getVote(uint256)', voteId]) }, 'latest')]));
+  const [voteTime,,,,, quietExt, execDelay] = JSON.parse(cast(['abi-decode', '--json',
+    'f()(uint64,uint64,uint64,uint64,uint64,uint64,uint64)',
+    await node.call('eth_call', { to: CUTOVER_DECISION, data: cast(['calldata', 'getSetting(uint256)', String(setting)]) }, 'latest')]));
+  await node.call('evm_increaseTime', Number(BigInt(voteTime) + BigInt(quietExt) + BigInt(execDelay) + 2n));
+  await node.call('anvil_mine', '0x1');
+  node.send(submitter, [CUTOVER_DECISION, 'executeVote(uint256,bytes)', voteId, script]);
+}
+
+// Phase 1: pre-setup verification & review.
+const setupVerificationFile = resolve(directory, 'verification-setup.json');
+const setupVerification = await deployment.verify('pre-setup', deployment.blockNumber);
+writeJson(setupVerificationFile, setupVerification);
+const setupReview = reviewPhase('setup', setupVerificationFile, setupVerification.blockNumber);
+
+// Execute vote 1 on Anvil, then verify pre-cutover & review enable-staking.
+await executeVoteOnAnvil(setupReview.script);
+const enableVerificationFile = resolve(directory, 'verification-enable.json');
+const enableVerification = await deployment.verify('pre-cutover');
+writeJson(enableVerificationFile, enableVerification);
+const enableReview = reviewPhase('enable-staking', enableVerificationFile, enableVerification.blockNumber);
+
+// Execute vote 2 and stake Keeper on Anvil, then verify before-agreement-switch & review switch-agreement.
+await executeVoteOnAnvil(enableReview.script);
+await node.unlock(keeper);
+await node.unlock(CUTOVER_POOL);
+node.send(CUTOVER_POOL, [CUTOVER_HONEY, 'transfer(address,uint256)', keeper, String(config.human.minStake)]);
+node.send(keeper, [CUTOVER_HONEY, 'approve(address,uint256)', deployment.addresses.core, String(config.human.minStake)]);
+node.send(keeper, [deployment.addresses.core, 'setStake(uint96,uint256)', '1', String(config.human.minStake)]);
+const switchVerificationFile = resolve(directory, 'verification-switch.json');
+const switchVerification = await deployment.verify('before-agreement-switch');
+writeJson(switchVerificationFile, switchVerification);
+const switchReview = reviewPhase('switch-agreement', switchVerificationFile, switchVerification.blockNumber);
+
+process.stdout.write([
+  keeper,
+  setupVerification.blockNumber,
+  enableVerification.blockNumber,
+  switchVerification.blockNumber,
+  setupReview.hash,
+  enableReview.hash,
+  switchReview.hash,
+].join(' ') + '\n');

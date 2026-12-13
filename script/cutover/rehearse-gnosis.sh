@@ -12,7 +12,9 @@ mkdir -p "$output" cache/disputes-local
 rehearsal_state="$(mktemp -d cache/disputes-local/rehearsal.XXXXXX)"
 export CUTOVER_REHEARSAL_CONFIG="$rehearsal_state/config.json"
 export DISPUTES_ADDRESSES="$rehearsal_state/addresses.json"
-export CUTOVER_VERIFICATION="$rehearsal_state/verification.json"
+export CUTOVER_VERIFICATION_SETUP="$rehearsal_state/verification-setup.json"
+export CUTOVER_VERIFICATION_ENABLE="$rehearsal_state/verification-enable.json"
+export CUTOVER_VERIFICATION_SWITCH="$rehearsal_state/verification-switch.json"
 
 documented_address() {
   awk -F'|' -v label="$1" '{
@@ -51,11 +53,14 @@ trap cleanup EXIT
 for ((attempt = 0; attempt < 150; attempt++)); do
   endpoint="$(awk '/^Listening on 127[.]0[.]0[.]1:[0-9]+$/ { print $3; exit }' "$output/anvil.log")"
   if [[ -n "$endpoint" ]]; then
-    rehearsal="$(node test/helpers/prepare-gnosis-disputes.mjs "http://$endpoint" "$rehearsal_state")"
-    read -r CUTOVER_KEEPER rehearsal_block <<< "$rehearsal"
-    export CUTOVER_KEEPER
+    export CUTOVER_FORK_URL="http://$endpoint"
+    rehearsal="$(node test/helpers/prepare-gnosis-disputes.mjs "$CUTOVER_FORK_URL" "$rehearsal_state")"
+    read -r CUTOVER_KEEPER CUTOVER_SETUP_BLOCK CUTOVER_ENABLE_BLOCK CUTOVER_SWITCH_BLOCK \
+      CUTOVER_EXPECTED_SETUP_HASH CUTOVER_EXPECTED_ENABLE_HASH CUTOVER_EXPECTED_SWITCH_HASH <<< "$rehearsal"
+    export CUTOVER_KEEPER CUTOVER_SETUP_BLOCK CUTOVER_ENABLE_BLOCK CUTOVER_SWITCH_BLOCK
+    export CUTOVER_EXPECTED_SETUP_HASH CUTOVER_EXPECTED_ENABLE_HASH CUTOVER_EXPECTED_SWITCH_HASH
     forge test --match-path test/GnosisDisputesCutoverRehearsal.t.sol \
-      --fork-url "http://$endpoint" --fork-block-number "$rehearsal_block" --no-storage-caching -vvv \
+      --fork-url "$CUTOVER_FORK_URL" --fork-block-number "$CUTOVER_SETUP_BLOCK" --no-storage-caching -vvv \
       2>&1 | tee "$output/forge-three-phase.log"
     for phase in setup enable-staking switch; do
       awk -v marker="  Fork-only $phase EVMScript bytes" '$0 == marker { getline; print $1; exit }' \

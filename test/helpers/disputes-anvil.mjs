@@ -76,26 +76,37 @@ export function anvil(endpoint, directory) {
   return { endpoint, call, send, read, forge, unlock, create };
 }
 
-export async function deployStack(node, directory, config, policy) {
+const compareBigInt = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+export async function deployStack(node, directory, config, policy, legacyOverride) {
   const configFile = resolve(directory, 'config.json');
+  const legacyFile = resolve(directory, 'legacy.json');
   const addressesFile = resolve(directory, 'addresses.json');
   const policyFile = resolve(directory, 'policy.json');
   const txHashesFile = resolve(directory, 'tx-hashes.json');
+  const legacy = legacyOverride ?? {
+    acl: config.dao,
+    convictionVoting: config.dao,
+    decisionVoting: config.dao,
+    kernel: config.dao,
+  };
   writeJson(configFile, config);
+  writeJson(legacyFile, legacy);
   writeJson(policyFile, policy);
   const vars = {
     DISPUTES_CONFIG: configFile,
     DISPUTES_ADDRESSES: addressesFile,
+    CUTOVER_LEGACY_CONFIG: legacyFile,
     CUTOVER_READINESS_CONFIG: policyFile,
   };
   await node.unlock(config.deployer);
-  const startNonce = Number(BigInt(await node.call('eth_getTransactionCount', config.deployer, 'latest')));
+  const startNonce = BigInt(await node.call('eth_getTransactionCount', config.deployer, 'latest'));
   const prefix = resolve(directory, 'broadcast', 'DeployDisputes.s.sol', String(config.chainId));
   node.forge(deployScript, ['--sender', config.deployer, '--unlocked', '--broadcast'], vars);
   const broadcastFile = prefix + '/run-latest.json';
   const broadcast = readJson(broadcastFile);
   const created = broadcast.transactions.filter((entry) => !entry.transaction.to)
-    .sort((a, b) => Number(BigInt(a.transaction.nonce) - BigInt(b.transaction.nonce)));
+    .sort((a, b) => compareBigInt(BigInt(a.transaction.nonce), BigInt(b.transaction.nonce)));
   const names = expectedCreations(config.identity.useOptimisticIdentityRegistry);
   if (created.length !== names.length) throw new Error('Deploy script emitted an unexpected CREATE count');
   const addresses = { optimisticIdentityRegistry: '0x' + '0'.repeat(40) };
@@ -103,14 +114,24 @@ export async function deployStack(node, directory, config, policy) {
   const txHashes = created.map((entry) => entry.hash);
   writeJson(addressesFile, addresses);
   writeJson(txHashesFile, txHashes);
-  await node.call('anvil_mine', '0x1');
-  const blockNumber = Number(BigInt(await node.call('eth_blockNumber')));
+  await node.call('anvil_mine', '0x2');
+  const blockNumber = BigInt((await node.call('eth_getBlockByNumber', 'finalized', false)).number);
   const check = (mode) => node.forge('script/CheckDisputes.s.sol:CheckDisputes', [], { ...vars, DISPUTES_CHECK_MODE: mode });
-  const verify = async (mode = 'pre-setup', endBlock) => {
-    const height = endBlock ?? Number(BigInt(await node.call('eth_blockNumber')));
+  const verify = async (mode = 'pre-setup', endBlock, opts = {}) => {
+    const requireFinalized = opts.requireFinalized ?? true;
+    let height = endBlock !== undefined ? BigInt(endBlock) : undefined;
+    if (height === undefined) {
+      if (requireFinalized) {
+        await node.call('anvil_mine', '0x2');
+        height = BigInt((await node.call('eth_getBlockByNumber', 'finalized', false)).number);
+      } else {
+        height = BigInt(await node.call('eth_blockNumber'));
+      }
+    }
     return verifyDeployment({
       rpc: rpcReader(node.endpoint),
-      config,
+      config: opts.config ?? config,
+      legacy: opts.legacy ?? legacy,
       addresses,
       policy,
       deployer: config.deployer,
@@ -118,11 +139,12 @@ export async function deployStack(node, directory, config, policy) {
       txHashes,
       endBlock: height,
       mode,
-      requireFinalized: false,
+      requireFinalized,
+      proxyBindingsPath: opts.proxyBindingsPath,
     });
   };
   return {
-    addresses, broadcast, blockNumber, startNonce, txHashes,
-    configFile, addressesFile, policyFile, broadcastFile, txHashesFile, check, verify,
+    addresses, broadcast, blockNumber, startNonce, txHashes, legacy,
+    configFile, legacyFile, addressesFile, policyFile, broadcastFile, txHashesFile, check, verify,
   };
 }
