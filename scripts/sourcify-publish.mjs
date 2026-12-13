@@ -147,7 +147,7 @@ async function rpcRequest(fetch, rpcUrl, method, params) {
 
 async function lookup(fetch, chain, address) {
   const response = await fetch(
-    `${sourcify}v2/contract/${chain}/${address}?fields=compilation.fullyQualifiedName`,
+    `${sourcify}v2/contract/${chain}/${address}?fields=compilation.fullyQualifiedName,compilation.compilerVersion`,
     { redirect: 'error', signal: AbortSignal.timeout(30_000) },
   );
   if (response.status === 404) return null;
@@ -158,6 +158,15 @@ async function lookup(fetch, chain, address) {
     throw new Error('Unexpected Sourcify match status');
   }
   return result;
+}
+
+function checkPublishedBuild(published, artifact) {
+  if (published.match !== 'exact_match') return 'partial Sourcify match';
+  if (published.compilation?.fullyQualifiedName !== artifact.contract) return 'published contract mismatch';
+  if (artifact.compiler && published.compilation?.compilerVersion !== artifact.compiler) {
+    return 'published compiler mismatch';
+  }
+  return null;
 }
 
 function runForge(args, rpcUrl) {
@@ -226,6 +235,18 @@ export async function main(args, {
 
     const row = { name, address, contract: '-', status: 'unpublished' };
     rows.push(row);
+    let artifact;
+    try {
+      const runtime = await rpc('eth_getCode', [address, 'latest']);
+      if (!hexData.test(runtime) || runtime === '0x') throw new Error('No runtime bytecode');
+      artifact = matchArtifact(runtime, artifacts ??= loadArtifacts(artifactsDir));
+      if (!artifact) throw new Error('No matching local artifact');
+      row.contract = artifact.contract;
+    } catch (error) {
+      row.status = error.message + discoveryError;
+      continue;
+    }
+
     let published;
     try {
       published = await lookup(fetch, chain, address);
@@ -234,8 +255,9 @@ export async function main(args, {
       continue;
     }
     if (published) {
-      row.contract = published.compilation?.fullyQualifiedName ?? '-';
-      row.status = 'published' + discoveryError;
+      const mismatch = checkPublishedBuild(published, artifact);
+      row.contract = published.compilation?.fullyQualifiedName ?? row.contract;
+      row.status = (mismatch ?? 'published') + discoveryError;
       continue;
     }
     if (values.check) {
@@ -244,11 +266,6 @@ export async function main(args, {
     }
 
     try {
-      const runtime = await rpc('eth_getCode', [address, 'latest']);
-      if (!hexData.test(runtime) || runtime === '0x') throw new Error('No runtime bytecode');
-      const artifact = matchArtifact(runtime, artifacts ??= loadArtifacts(artifactsDir));
-      if (!artifact) throw new Error('No matching local artifact');
-      row.contract = artifact.contract;
       const forgeArgs = [
         'verify-contract', address, artifact.contract, '--chain', chain,
         '--verifier', 'sourcify', '--watch', '--verifier-url', sourcify,
@@ -266,8 +283,9 @@ export async function main(args, {
       // Verification may have completed concurrently or before Forge returned an error.
       published = await lookup(fetch, chain, address);
       if (published) {
+        const mismatch = checkPublishedBuild(published, artifact);
         row.contract = published.compilation?.fullyQualifiedName ?? row.contract;
-        row.status = 'published';
+        row.status = mismatch ?? 'published';
       } else {
         row.status = forgeFailed ? 'Forge verification failed' : 'unpublished after verification';
       }

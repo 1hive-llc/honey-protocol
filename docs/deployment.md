@@ -12,9 +12,13 @@
    ```
 
    The publisher checks the script deployments, CREATE and CREATE2 children
-   recorded by Forge, and current implementations in ERC-1967 slots. You can also
-   pass a JSON file containing a list of `{"name":"…","address":"0x…"}` entries,
-   on its own or alongside the broadcast file. Use the same chain for every input.
+   recorded by Forge, and current implementations in ERC-1967 slots. For every
+   address it compares on-chain runtime bytecode against the local compiled
+   artifacts in `out/` and only marks a row `published` when Sourcify reports an
+   `exact_match` matching the local contract identifier and compiler version.
+   You can also pass a JSON file containing a list of
+   `{"name":"…","address":"0x…"}` entries, on its own or alongside the broadcast
+   file. Use the same chain for every input.
 3. Confirm that every row is published and keep the final table with the deployment
    record. If you verified in-line with `forge script … --broadcast --verify --verifier sourcify`,
    still run the publisher to cover the full deployment. Add `--check` before the
@@ -62,14 +66,21 @@ hold no owner, admin, guardian, upgrade or initializer power at any point.
 The core starts with staking paused, an empty enabled arbitrable allowlist, and
 no staking token configured. `RatesConverter` initializes the Honey fee rate in
 its constructor. The script deploys the readiness guard as its final transaction.
-Save the completed broadcast file and printed 19-address JSON object in the
-deployment record. The [cutover procedure](../script/cutover/README.md#build-and-review)
-verifies on-chain state with `CheckDisputes` before each vote submission and execution.
+Save the completed broadcast file, starting nonce, deployment transaction hashes
+and printed 19-address JSON object in the deployment record. The
+[cutover procedure](../script/cutover/README.md#build-and-review) verifies code
+and creation provenance with `script/cutover/verify-deployment.mjs` and on-chain
+state with `CheckDisputes` on two public RPCs at the same finalized block before
+each vote submission and execution.
 
-1. Run `CheckDisputes` in `pre-setup` mode on live state and verify deployed
-   sources on Sourcify. Confirm DAO ownership with zero pending owner, expected
-   proxy implementation and zero admin/beacon slots, disabled implementation
-   initializers, matching configuration and no deployer or EOA roles.
+1. Run `verify-deployment.mjs` and `CheckDisputes` in `pre-setup` mode on two
+   public RPCs at the same finalized block, and verify deployed sources on
+   Sourcify against the local build. Confirm consecutive deployment transactions
+   from the starting nonce, exact creation inputs and runtime bytecode with
+   immutables, DAO ownership with zero pending owner, expected proxy
+   implementation and zero admin/beacon slots, disabled implementation
+   initializers, `BlockHashRNG` runtime and idle state, zero enrolled Keepers,
+   no unexpected token approvals, and matching configuration.
 2. Execute vote 1 (`setup`) while staking stays paused. The DAO installs
    sortition weighting, sets Human Disputes eligibility, creates Automation
    Disputes, sets Honey as the staking and accepted fee token, allowlists the
@@ -118,8 +129,9 @@ two escrow sides. Agreement funds each dispute through its own bridge.
 ### Read-only check
 
 Save the 19-address JSON object printed by the deployer in the private deployment
-record. Set `DISPUTES_ADDRESSES` to that JSON file and allow Foundry read access
-to this file and the config. Run without a signer.
+record. Set `DISPUTES_ADDRESSES` to that JSON file, `CUTOVER_READINESS_CONFIG`
+to the approved Keeper policy JSON, and allow Foundry read access to those files
+and the config. Run without a signer alongside `script/cutover/verify-deployment.mjs`.
 
 ```sh
 DISPUTES_CHECK_MODE=pre-setup forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
@@ -128,10 +140,11 @@ DISPUTES_CHECK_MODE=before-agreement-switch forge script script/CheckDisputes.s.
 DISPUTES_CHECK_MODE=post-cutover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 ```
 
-Save the checker tables with the deployment record. The `pre-setup` check
-expects DAO ownership with zero pending owner on every owned contract, paused
-staking, zero allowlists and deferred setup wiring before vote 1. The
-`pre-cutover` check expects configured policies, allowlists and adapters,
+Save the verifier JSON outputs and checker tables with the deployment record.
+The `pre-setup` check expects DAO ownership with zero pending owner on every
+owned contract, paused staking, zero allowlists, no enrolled listed Keepers and
+deferred setup wiring before vote 1. The `pre-cutover` check expects configured
+policies, allowlists and adapters, approved Keepers verified and self-linked,
 paused staking, fully backed ledger deposits, an empty delayed stake queue, no
 stake and the incumbent Agreement setting. Members can schedule executor actions
 and open content challenges during this stage. The `before-agreement-switch`
@@ -140,14 +153,20 @@ incumbent setting. The `post-cutover` check expects enabled staking, a frozen
 weighting strategy and the new Agreement setting. It allows stake and
 application activity. All modes verify DAO ownership with zero pending owner,
 proxy implementation, admin and beacon slots, disabled implementation
-initializers, guardian, randomness, fees, readiness guard bytecode, Core and
-Classic kit allowances to stack addresses, and that no deployer or other EOA
-holds any protocol role. The round-zero optimistic fee has to fit within each
+initializers, guardian, `BlockHashRNG` direct code, owner, consumer, positive
+lookahead and pre-cutover idle state, sortition phase and zero outstanding draws
+before cutover, fees, readiness guard bytecode, listed Keeper enrollment and
+self-links, and that no deployer or other EOA holds a checked protocol role.
+Code and creation provenance, non-enumerable `IdentityRegistry` exclusivity,
+upgrade/role history and arbitrary-spender `Approval` reconciliation are checked
+by `script/cutover/verify-deployment.mjs` from each contract's creation block to
+the pinned finalized block. The round-zero optimistic fee has to fit within each
 relevant configured bond and the content side target. Recheck fees against bonds
 before changing the rate, Keeper count or policy.
 
-Compare the deployed source on Sourcify and optionally cross-check state reads
-against a second independent public RPC.
+Compare the deployed source on Sourcify against the exact local build and
+cross-check both `verify-deployment.mjs` and `CheckDisputes` against a second
+independent public RPC at the same finalized block.
 
 `npm run test:anvil` rehearses the deploy, deployer-revert checks and state
 checks on a loopback Anvil node. Separately rehearse the real token/controller,
@@ -185,9 +204,12 @@ Include the dispute policies and [ruling order](dispute-rulings.md) in the vote.
   the challenger's bond. Repeated challenges can stop an action or delay a
   member's exit. A zero-bond executor agreement cannot execute with a positive
   quote.
-- State verification relies on RPC reads and source publication on Sourcify.
-  Reviewers can cross-check `CheckDisputes` against a second independent public
-  RPC.
+- Provenance and state verification rely on RPC responses at the pinned
+  finalized block, the local compiled artifacts in `out/` and exact-build source
+  publication on Sourcify. Reviewers cross-check `verify-deployment.mjs` and
+  `CheckDisputes` against a second independent public RPC at the same height.
+  Non-enumerable storage keys that emit no events or external governance
+  contracts outside the Disputes stack are not reconstructed by the verifier.
 - The DAO controls Core, sortition and the kit upgrades, pause powers,
   arbitrary Core and kit owner calls, fee rates, Disputes parameters and
   allowlists. It can rotate StakeRegistry managers and adapter permissions

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { rpcReader, verifyDeployment } from '../../script/cutover/verify-deployment.mjs';
 
 export const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export const writeJson = (path, value) => writeFileSync(path,
@@ -79,10 +80,16 @@ export async function deployStack(node, directory, config, policy) {
   const configFile = resolve(directory, 'config.json');
   const addressesFile = resolve(directory, 'addresses.json');
   const policyFile = resolve(directory, 'policy.json');
+  const txHashesFile = resolve(directory, 'tx-hashes.json');
   writeJson(configFile, config);
   writeJson(policyFile, policy);
-  const vars = { DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile };
+  const vars = {
+    DISPUTES_CONFIG: configFile,
+    DISPUTES_ADDRESSES: addressesFile,
+    CUTOVER_READINESS_CONFIG: policyFile,
+  };
   await node.unlock(config.deployer);
+  const startNonce = Number(BigInt(await node.call('eth_getTransactionCount', config.deployer, 'latest')));
   const prefix = resolve(directory, 'broadcast', 'DeployDisputes.s.sol', String(config.chainId));
   node.forge(deployScript, ['--sender', config.deployer, '--unlocked', '--broadcast'], vars);
   const broadcastFile = prefix + '/run-latest.json';
@@ -93,8 +100,29 @@ export async function deployStack(node, directory, config, policy) {
   if (created.length !== names.length) throw new Error('Deploy script emitted an unexpected CREATE count');
   const addresses = { optimisticIdentityRegistry: '0x' + '0'.repeat(40) };
   for (let i = 0; i < names.length; i++) addresses[names[i]] = created[i].contractAddress;
+  const txHashes = created.map((entry) => entry.hash);
   writeJson(addressesFile, addresses);
+  writeJson(txHashesFile, txHashes);
+  await node.call('anvil_mine', '0x1');
   const blockNumber = Number(BigInt(await node.call('eth_blockNumber')));
   const check = (mode) => node.forge('script/CheckDisputes.s.sol:CheckDisputes', [], { ...vars, DISPUTES_CHECK_MODE: mode });
-  return { addresses, broadcast, blockNumber, configFile, addressesFile, policyFile, broadcastFile, check };
+  const verify = async (mode = 'pre-setup', endBlock) => {
+    const height = endBlock ?? Number(BigInt(await node.call('eth_blockNumber')));
+    return verifyDeployment({
+      rpc: rpcReader(node.endpoint),
+      config,
+      addresses,
+      policy,
+      deployer: config.deployer,
+      startNonce,
+      txHashes,
+      endBlock: height,
+      mode,
+      requireFinalized: false,
+    });
+  };
+  return {
+    addresses, broadcast, blockNumber, startNonce, txHashes,
+    configFile, addressesFile, policyFile, broadcastFile, txHashesFile, check, verify,
+  };
 }

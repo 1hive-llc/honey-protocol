@@ -84,15 +84,37 @@ and counts its identity once. Set thresholds for the expected workload across
 both policies. Vote 1 enrolls this list through the DAO-managed identity
 registry. Use that registry for the cutover.
 
-Run `CheckDisputes` on live state immediately before submitting each vote and
-again before executing it. Run the checker again after vote 1 and before building
-vote 2; the DAO owns the configured stack and staking is still paused.
+Run `verify-deployment.mjs`, `CheckDisputes`, and `BuildDisputesCutover` at the
+same pinned finalized block immediately before submitting each vote and again
+immediately before executing it. Cross-check `verify-deployment.mjs` and
+`CheckDisputes` against a second independent public RPC at the same block height
+and confirm the verification JSON outputs match byte for byte. Pass the verified
+JSON via `CUTOVER_VERIFICATION` to `BuildDisputesCutover` (and pass the voted
+script hash via `CUTOVER_EXPECTED_SCRIPT_HASH` before execution). Run the
+verifier and checker again after vote 1 and before building vote 2; the DAO owns
+the configured stack and staking is still paused.
 
 ```sh
+node script/cutover/verify-deployment.mjs \
+  --config "$DISPUTES_CONFIG" --addresses "$DISPUTES_ADDRESSES" \
+  --policy "$CUTOVER_READINESS_CONFIG" --deployer "$DEPLOYER" \
+  --start-nonce "$START_NONCE" --tx-hashes "$DEPLOY_TX_HASHES" \
+  --block "$PINNED_BLOCK" --mode "$CHECK_MODE" --rpc-url "$RPC_URL" \
+  > "$CUTOVER_VERIFICATION"
+node script/cutover/verify-deployment.mjs \
+  --config "$DISPUTES_CONFIG" --addresses "$DISPUTES_ADDRESSES" \
+  --policy "$CUTOVER_READINESS_CONFIG" --deployer "$DEPLOYER" \
+  --start-nonce "$START_NONCE" --tx-hashes "$DEPLOY_TX_HASHES" \
+  --block "$PINNED_BLOCK" --mode "$CHECK_MODE" --rpc-url "$SECOND_RPC" \
+  > "$CUTOVER_VERIFICATION.second"
+cmp "$CUTOVER_VERIFICATION" "$CUTOVER_VERIFICATION.second"
+
 DISPUTES_CHECK_MODE="$CHECK_MODE" forge script script/CheckDisputes.s.sol:CheckDisputes \
-  --rpc-url "$RPC_URL" --fork-block-number "$PINNED_BLOCK"
+  --rpc-url "$RPC_URL" --fork-block-number "$PINNED_BLOCK" --no-storage-caching
+DISPUTES_CHECK_MODE="$CHECK_MODE" forge script script/CheckDisputes.s.sol:CheckDisputes \
+  --rpc-url "$SECOND_RPC" --fork-block-number "$PINNED_BLOCK" --no-storage-caching
 CUTOVER_PHASE="$PHASE" forge script script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover \
-  --rpc-url "$RPC_URL" --fork-block-number "$PINNED_BLOCK"
+  --rpc-url "$RPC_URL" --fork-block-number "$PINNED_BLOCK" --no-storage-caching
 ```
 
 Use `pre-setup` before vote 1 (`setup`), `pre-cutover` after vote 1 and before
@@ -101,15 +123,35 @@ before vote 3 (`switch-agreement`), and `post-cutover` after vote 3. Compare the
 printed targets, calldata and hash with the published vote before execution.
 Resolve any difference or failed check before proceeding.
 
-`CheckDisputes` verifies observable on-chain state: DAO ownership with zero
-pending owner across all owned contracts, proxy implementation, admin and beacon
-slots, disabled implementation initializers, readiness guard bytecode, exact
-configuration matching the config file, zero Core and Classic kit Honey
-allowances, and that neither the deployer nor any other EOA holds a protocol role.
-Source publication on Sourcify and an optional second independent public RPC
-cross-check complement the state check. The builder verifies the Kernel, ACL,
-existing Decision Voting permission, disputable app links, the incumbent setting,
-and DAO ownership from creation. Compare the legacy inputs with the public manifest.
+`verify-deployment.mjs` establishes code and creation provenance from the
+deployment's own transactions and the pinned build in `out/`: consecutive
+succeeded CREATE transactions from the deployer starting at `--start-nonce`,
+matching derived CREATE addresses, byte-for-byte creation inputs (including
+constructor arguments and proxy initializer calldata), byte-for-byte deployed
+runtime bytecode with expected immutables for every proxy, implementation,
+direct contract and `BlockHashRNG`, no upgrades and no ownership or role changes
+outside DAO-executed transactions from each contract's creation block through
+the pinned finalized block, exact `IdentityRegistry` enrollment and self-link
+reconciliation against `CUTOVER_READINESS_CONFIG`, and `Approval` event
+reconciliation from each stack contract's creation for every spender (requiring
+zero lingering allowances while permitting transient protocol-internal member
+activity).
+
+`CheckDisputes` verifies current on-chain state at the pinned block: DAO
+ownership with zero pending owner across all owned contracts, proxy
+implementation, admin and beacon slots, disabled implementation initializers,
+`BlockHashRNG` direct code, owner, consumer, positive lookahead and pre-cutover
+idle state, sortition phase and zero outstanding draws before cutover, readiness
+guard bytecode, exact configuration matching the config file, policy-listed
+Keeper verification and self-links, and that neither the deployer nor any other
+EOA holds a checked protocol role. Non-enumerable `IdentityRegistry` exclusivity
+and arbitrary spender approvals are covered by `verify-deployment.mjs` event
+reconciliation rather than by snapshot getters alone. The builder requires
+`CUTOVER_VERIFICATION` matched to the pinned block, RNG runtime hash, context
+and phase, verifies the Kernel, ACL, existing Decision Voting permission,
+disputable app links, and the incumbent setting, and optionally checks
+`CUTOVER_EXPECTED_SCRIPT_HASH` at execution. Compare the legacy inputs with the
+public manifest.
 
 Build `switch-agreement` once the approved Keepers meet the thresholds. Its
 first on-chain action checks readiness again, including if a third party

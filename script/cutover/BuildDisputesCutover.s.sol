@@ -63,12 +63,22 @@ contract BuildDisputesCutover is DisputesConfig {
         SwitchAgreement
     }
 
+    struct Verification {
+        bytes32 blockHash;
+        uint256 blockNumber;
+        bytes32 context;
+        bytes32 outputHash;
+        bool passed;
+        bytes32 rngRuntimeHash;
+        uint256 startNonce;
+    }
+
     bytes32 private constant CHANGE_AGREEMENT = keccak256("CHANGE_AGREEMENT_ROLE");
     bytes4 private constant CALLS_SCRIPT = 0x00000001;
 
     error CutoverCheckFailed(string check);
 
-    function run() external view returns (bytes memory script) {
+    function run() external returns (bytes memory script) {
         Config memory config = readConfig(vm.envString("DISPUTES_CONFIG"));
         Deployment memory deployment =
             abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
@@ -79,16 +89,22 @@ contract BuildDisputesCutover is DisputesConfig {
             vm.parseJsonUint(readiness, ".minimumKeepers"),
             vm.parseJsonUint(readiness, ".minimumStake")
         );
+        Verification memory verification =
+            abi.decode(vm.parseJson(vm.readFile(vm.envString("CUTOVER_VERIFICATION"))), (Verification));
         Action[] memory actions;
         bytes32 phase = keccak256(bytes(vm.envString("CUTOVER_PHASE")));
         if (phase == keccak256("setup")) {
-            (script, actions) = build(config, deployment, legacy, Phase.Setup, policy);
+            (script, actions) = build(config, deployment, legacy, Phase.Setup, policy, verification);
         } else if (phase == keccak256("enable-staking")) {
-            (script, actions) = build(config, deployment, legacy, Phase.EnableStaking, policy);
+            (script, actions) = build(config, deployment, legacy, Phase.EnableStaking, policy, verification);
         } else if (phase == keccak256("switch-agreement")) {
-            (script, actions) = build(config, deployment, legacy, Phase.SwitchAgreement, policy);
+            (script, actions) = build(config, deployment, legacy, Phase.SwitchAgreement, policy, verification);
         } else {
             revert CutoverCheckFailed("Choose a cutover phase");
+        }
+        bytes32 expectedScriptHash = vm.envOr("CUTOVER_EXPECTED_SCRIPT_HASH", bytes32(0));
+        if (expectedScriptHash != bytes32(0) && keccak256(script) != expectedScriptHash) {
+            revert CutoverCheckFailed("Built payload hash differs from expected script");
         }
         for (uint256 i; i < actions.length; ++i) {
             console2.log(i + 1, actions[i].description, actions[i].target);
@@ -100,13 +116,41 @@ contract BuildDisputesCutover is DisputesConfig {
         console2.logBytes32(keccak256(script));
     }
 
+    function verificationContext(
+        Config memory c,
+        Deployment memory d,
+        DisputesReadiness.Policy memory policy,
+        uint256 startNonce,
+        Phase phase
+    ) public pure returns (bytes32) {
+        string memory mode = phase == Phase.Setup
+            ? "pre-setup"
+            : (phase == Phase.EnableStaking ? "pre-cutover" : "before-agreement-switch");
+        return keccak256(
+            abi.encode(
+                c.chainId,
+                c.deployer,
+                startNonce,
+                c.dao,
+                c.honey,
+                c.rng,
+                c.agreement.app,
+                d,
+                policy,
+                keccak256(bytes(mode))
+            )
+        );
+    }
+
     function build(
         Config memory config,
         Deployment memory d,
         Legacy memory legacy,
         Phase phase,
-        DisputesReadiness.Policy memory policy
-    ) public view returns (bytes memory script, Action[] memory actions) {
+        DisputesReadiness.Policy memory policy,
+        Verification memory verification
+    ) public returns (bytes memory script, Action[] memory actions) {
+        _checkVerification(config, d, policy, phase, verification);
         _checkPolicy(d, policy);
         _checkLegacy(config, legacy);
         _checkNew(config, d, phase);
@@ -282,6 +326,62 @@ contract BuildDisputesCutover is DisputesConfig {
                 string.concat("Enroll Keeper ", vm.toString(keeper))
             );
         }
+    }
+
+    function _checkVerification(
+        Config memory c,
+        Deployment memory d,
+        DisputesReadiness.Policy memory policy,
+        Phase phase,
+        Verification memory verification
+    ) private {
+        uint256 pinnedBlock = vm.getBlockNumber();
+        if (verification.blockNumber != pinnedBlock) {
+            revert CutoverCheckFailed("Verification must cover the pinned build block");
+        }
+        bytes32 expectedContext = verificationContext(c, d, policy, verification.startNonce, phase);
+        bytes32 expectedOutput = keccak256(
+            abi.encode(
+                verification.blockHash,
+                verification.blockNumber,
+                verification.context,
+                verification.passed,
+                verification.rngRuntimeHash,
+                verification.startNonce
+            )
+        );
+        if (
+            !verification.passed || verification.context != expectedContext || verification.outputHash != expectedOutput
+                || verification.blockHash == bytes32(0) || verification.rngRuntimeHash == bytes32(0)
+                || verification.rngRuntimeHash != c.rng.codehash
+        ) {
+            revert CutoverCheckFailed("Missing or mismatched deployment verification");
+        }
+        // Compare the pinned block returned by height with the same block looked up by hash.
+        bytes memory atHeight =
+            vm.rpc("eth_getBlockByNumber", string.concat('["', _rpcQuantity(pinnedBlock), '",false]'));
+        bytes memory atHash =
+            vm.rpc("eth_getBlockByHash", string.concat('["', vm.toString(verification.blockHash), '",false]'));
+        if (atHeight.length == 0 || keccak256(atHeight) != keccak256(atHash)) {
+            revert CutoverCheckFailed("Verification block hash differs from the pinned block");
+        }
+    }
+
+    function _rpcQuantity(uint256 value) private pure returns (string memory) {
+        if (value == 0) return "0x0";
+        bytes memory alphabet = "0123456789abcdef";
+        uint256 length;
+        for (uint256 temp = value; temp != 0; temp >>= 4) {
+            ++length;
+        }
+        bytes memory out = new bytes(2 + length);
+        out[0] = "0";
+        out[1] = "x";
+        for (uint256 i = length; i != 0; --i) {
+            out[1 + i] = alphabet[value & 0xf];
+            value >>= 4;
+        }
+        return string(out);
     }
 
     function _checkPolicy(Deployment memory d, DisputesReadiness.Policy memory policy) private view {

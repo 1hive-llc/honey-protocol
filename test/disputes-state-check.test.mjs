@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import test from 'node:test';
 import { resolve } from 'node:path';
 import { actor, anvil, cast, deployStack, fixtureConfig, writeJson } from './helpers/disputes-anvil.mjs';
+import { rpcReader, verifyDeployment } from '../script/cutover/verify-deployment.mjs';
 
 const oneHoney = '1000000000000000000';
 const zero = '0x' + '0'.repeat(40);
@@ -162,7 +163,7 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
   const config = fixtureConfig();
   config.dao = node.create(operator, 'DeployDisputes.t.sol/DisputesDaoFixture');
   config.guardian = config.dao;
-  config.rng = node.create(operator, 'DeployDisputes.t.sol/DisputesRngFixture', 'constructor(address)', config.dao);
+  config.rng = node.create(operator, 'BlockhashRNG.sol/BlockHashRNG', 'constructor(address,address,uint256)', config.dao, zero, '30');
   config.agreement.app = node.create(operator, 'DeployDisputes.t.sol/DisputesAgreementFixture',
     'constructor(address,address)', config.dao, config.agreement.previousArbitrator);
   config.honey = node.create(operator, 'MockMiniMeHoney.sol/MockMiniMeHoney', 'constructor(string,string)', 'Synthetic Honey', 'HNY');
@@ -178,29 +179,100 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
   assert.equal(BigInt(await node.call('eth_getTransactionCount', config.deployer, 'latest')), 2n);
 
   const policy = { keepers: [keeper], minimumKeepers: 1, minimumStake: oneHoney };
-  const { addresses: d, check, configFile, addressesFile, policyFile } = await deployStack(node, directory, config, policy);
+  const {
+    addresses: d, startNonce, txHashes, check, verify, configFile, addressesFile, policyFile,
+  } = await deployStack(node, directory, config, policy);
+  assert.equal(startNonce, 2);
   const ownerCall = (target, data, sender = operator) => node.send(sender, [config.dao, 'execute(address,bytes)', target, data]);
   const snapshot = async (run) => {
     const id = await node.call('evm_snapshot');
     try { await run(); } finally { assert.equal(await node.call('evm_revert', id), true); }
   };
 
-  await t.test('pre-setup state check passes and every deployer privileged call reverts', async () => {
+  await t.test('pre-setup verification and state check pass at nonzero nonce, and every deployer call reverts', async () => {
+    const report = await verify('pre-setup');
+    assert.equal(report.passed, true);
+    assert.equal(report.startNonce, 2);
     const output = check('pre-setup');
     assert.match(output, /No deployer or EOA holds any protocol role \| PASS/);
     assert.match(output, /Core staking paused before cutover \| PASS/);
+    assert.match(output, /Randomness owner, consumer, lookahead and state \| PASS/);
+    assert.match(output, /Sortition phase and draws \| PASS/);
+    assert.match(output, /No listed Keepers enrolled before setup \| PASS/);
     await assertAllDeployerCallsRevert(node, config, d);
   });
 
-  await t.test('builder refuses unknown and combined phases', async () => {
+  await t.test('verifier rejects padded implementation and proxy runtime bytecode', async () => {
+    for (const [label, target] of [['coreImplementation', d.coreImplementation], ['sortition proxy', d.sortition]]) {
+      await snapshot(async () => {
+        const current = await node.call('eth_getCode', target, 'latest');
+        await node.call('anvil_setCode', target, current + '00');
+        await assert.rejects(verify('pre-setup'), /Deployed runtime bytecode mismatch/, label);
+      });
+    }
+  });
+
+  await t.test('verifier rejects a changed initializer argument', async () => {
+    const altered = structuredClone(config);
+    altered.core.minStakingTime = BigInt(config.core.minStakingTime) + 1n;
+    const height = Number(BigInt(await node.call('eth_blockNumber')));
+    await assert.rejects(
+      verifyDeployment({
+        rpc: rpcReader(node.endpoint),
+        config: altered,
+        addresses: d,
+        policy,
+        deployer: config.deployer,
+        startNonce,
+        txHashes,
+        endBlock: height,
+        mode: 'pre-setup',
+        requireFinalized: false,
+      }),
+      /Creation input mismatch/,
+    );
+  });
+
+  await t.test('verifier rejects an extra verified Keeper before setup', async () => snapshot(async () => {
+    const extra = actor('Extra unapproved Keeper');
+    ownerCall(d.identityRegistry, calldata('verifyIdentity(address,address[])', extra, '[' + extra + ']'));
+    await assert.rejects(verify('pre-setup'), /Unexpected verified identities before setup/);
+  }));
+
+  await t.test('verifier rejects an unlisted spender allowance', async () => snapshot(async () => {
+    const unlisted = '0x0000000000000000000000000000000000123456';
+    ownerCall(d.core, calldata('executeOwnerProposal(address,uint256,bytes)', config.honey, '0',
+      calldata('approve(address,uint256)', unlisted, '1')));
+    await assert.rejects(verify('pre-setup'), /Unexpected token approval/);
+  }));
+
+  await t.test('verifier rejects a non-DAO ownership change', async () => snapshot(async () => {
+    // Impersonate the DAO address directly so tx.to is the stack contract rather than DAO vote execution.
+    await node.unlock(config.dao);
+    node.send(config.dao, [d.identityRegistry, 'transferOwnership(address)', config.agreement.app]);
+    await assert.rejects(verify('pre-setup'), /Ownership transfer started/);
+  }));
+
+  await t.test('builder requires matching verification and refuses unknown and combined phases', async () => {
     const legacyFile = resolve(directory, 'legacy.json');
+    const verificationFile = resolve(directory, 'verification.json');
     writeJson(legacyFile, { acl: config.dao, convictionVoting: config.dao, decisionVoting: config.dao, kernel: config.dao });
+    const report = await verify('pre-setup');
+    writeJson(verificationFile, report);
     for (const phase of ['handover', 'setup+enable-staking', 'enable-staking+switch-agreement', 'all']) {
       assert.throws(() => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover', [], {
         DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
-        CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_PHASE: phase,
+        CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_VERIFICATION: verificationFile, CUTOVER_PHASE: phase,
       }), /Choose a cutover phase/);
     }
+    // Altered verification outputHash must be rejected.
+    const badFile = resolve(directory, 'bad-verification.json');
+    writeJson(badFile, { ...report, outputHash: '0x' + '11'.repeat(32) });
+    assert.throws(() => node.forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+      ['--fork-block-number', String(report.blockNumber)], {
+        DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_READINESS_CONFIG: policyFile,
+        CUTOVER_LEGACY_CONFIG: legacyFile, CUTOVER_VERIFICATION: badFile, CUTOVER_PHASE: 'setup',
+      }), /Missing or mismatched deployment verification/);
   });
 
   const periodsHuman = '[' + config.human.periods.map(String).join(',') + ']';
@@ -265,10 +337,12 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
   node.send(operator, [config.dao, 'executeBatch(address[],bytes[])',
     '[' + setupTargets.join(',') + ']', '[' + setupCalls.join(',') + ']']);
 
-  await t.test('pre-cutover state check passes and every deployer privileged call reverts', async () => {
+  await t.test('pre-cutover verification and state check pass and every deployer call reverts', async () => {
     assert.equal(node.read([d.core, 'paused()(bool)']), 'true');
+    assert.equal((await verify('pre-cutover')).passed, true);
     const output = check('pre-cutover');
     assert.match(output, /Core staking paused before cutover \| PASS/);
+    assert.match(output, /Approved Keepers verified and self-linked \| PASS/);
     assert.match(output, /No deployer or EOA holds any protocol role \| PASS/);
     await assertAllDeployerCallsRevert(node, config, d);
   });
@@ -285,19 +359,26 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
       '(' + [...files, keeper, lock, 'Local context'].join(',') + ')']);
     const intent = cast(['abi-encode', 'intent(uint8,bytes)', '1', payload]);
     node.send(member, [config.honey, 'approveAndCall(address,uint256,bytes)', d.approveAndCallAdapter, lock, intent]);
+    assert.equal((await verify('pre-cutover')).passed, true);
     assert.match(check('pre-cutover'), /Core staking paused before cutover \| PASS/);
     node.send(member, [d.executor, 'cancel(uint256)', '1']);
   }));
 
-  await t.test('state tampering fails CheckDisputes', async () => {
+  await t.test('state tampering fails verifier and CheckDisputes', async () => {
     await snapshot(async () => {
       ownerCall(d.core, calldata('executeOwnerProposal(address,uint256,bytes)', config.honey, '0',
         calldata('approve(address,uint256)', config.deployer, '1')));
-      assert.throws(() => check('pre-cutover'));
+      await assert.rejects(verify('pre-cutover'), /Unexpected token approval/);
+    });
+    await snapshot(async () => {
+      const extra = actor('Extra Keeper after setup');
+      ownerCall(d.identityRegistry, calldata('verifyIdentity(address,address[])', extra, '[' + extra + ']'));
+      await assert.rejects(verify('pre-cutover'), /Verified identities mismatch/);
     });
     await snapshot(async () => {
       ownerCall(d.core, calldata('changeOwner(address)', config.agreement.app));
       assert.throws(() => check('pre-cutover'));
+      await assert.rejects(verify('pre-cutover'), /Ownership transfer started/);
     });
     await snapshot(async () => {
       ownerCall(d.core, calldata('changeArbitrableWhitelist(address,bool)', config.deployer, 'true'));
@@ -313,6 +394,7 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     ];
     node.send(operator, [keeper, 'executeBatch(address[],bytes[])',
       '[' + [config.honey, d.core].join(',') + ']', '[' + actions.join(',') + ']']);
+    assert.equal((await verify('before-agreement-switch')).passed, true);
     const output = check('before-agreement-switch');
     assert.match(output, /Stake weighting frozen \| PASS/);
     assert.match(output, /No deployer or EOA holds any protocol role \| PASS/);

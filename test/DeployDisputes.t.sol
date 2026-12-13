@@ -5,6 +5,8 @@ import {Test} from "forge-std/Test.sol";
 import {DisputesConfig, IDisputesAgreementSettings, IDisputesRandomnessGovernance} from "../script/DisputesConfig.sol";
 import {DeployDisputes} from "../script/DeployDisputes.s.sol";
 import {CheckDisputes} from "../script/CheckDisputes.s.sol";
+import {DisputesReadiness} from "../script/cutover/DisputesReadiness.sol";
+import {BlockHashRNG} from "../vendor/kleros-v2/contracts/src/rng/BlockhashRNG.sol";
 import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
 import {IOptimisticArbitrator} from "../src/optimistic/IOptimisticArbitrator.sol";
@@ -121,26 +123,23 @@ contract DeployDisputesTest is Test {
         assertEq(IdentityRegistry(d.identityRegistry).owner(), c.dao);
         assertEq(d.optimisticIdentityRegistry, address(0));
 
-        checker.check(CONFIG, d, CheckDisputes.Mode.PreSetup);
+        DisputesReadiness.Policy memory policy = _policy(address(this), c.human.minStake);
+        checker.check(CONFIG, d, CheckDisputes.Mode.PreSetup, policy);
 
-        _configureAsDao(c, d);
-        checker.check(CONFIG, d, CheckDisputes.Mode.PreCutover);
+        _configureAsDao(c, d, address(this));
+        checker.check(CONFIG, d, CheckDisputes.Mode.PreCutover, policy);
 
         DisputesDaoFixture(c.dao).execute(d.core, abi.encodeCall(KlerosCore.unpause, ()));
 
-        address[] memory accounts = new address[](1);
-        accounts[0] = address(this);
-        DisputesDaoFixture(c.dao)
-            .execute(d.identityRegistry, abi.encodeCall(IdentityRegistry.verifyIdentity, (address(this), accounts)));
         MockMiniMeHoney honey = MockMiniMeHoney(c.honey);
         honey.mint(address(this), c.human.minStake);
         assertTrue(honey.approve(d.core, c.human.minStake));
         core.setStake(1, c.human.minStake);
         assertTrue(SortitionModule(d.sortition).stakingStarted());
-        checker.check(CONFIG, d, CheckDisputes.Mode.BeforeAgreementSwitch);
+        checker.check(CONFIG, d, CheckDisputes.Mode.BeforeAgreementSwitch, policy);
         _switchAgreement(c, d);
         assertEq(IDisputesAgreementSettings(c.agreement.app).getCurrentSettingId(), 1);
-        checker.check(CONFIG, d, CheckDisputes.Mode.PostCutover);
+        checker.check(CONFIG, d, CheckDisputes.Mode.PostCutover, policy);
         core.setStake(1, 0);
         assertEq(honey.balanceOf(address(this)), c.human.minStake);
     }
@@ -158,13 +157,23 @@ contract DeployDisputesTest is Test {
         DisputesConfig.Config memory c = deployer.readConfig(VARIANT);
         DisputesConfig.Deployment memory d = deployer.deploy(VARIANT);
         assertGt(d.optimisticIdentityRegistry.code.length, 0);
-        checker.check(VARIANT, d, CheckDisputes.Mode.PreSetup);
-        _configureAsDao(c, d);
-        checker.check(VARIANT, d, CheckDisputes.Mode.PreCutover);
+        DisputesReadiness.Policy memory policy = _policy(address(this), c.human.minStake);
+        checker.check(VARIANT, d, CheckDisputes.Mode.PreSetup, policy);
+        _configureAsDao(c, d, address(this));
+        checker.check(VARIANT, d, CheckDisputes.Mode.PreCutover, policy);
         vm.removeFile(VARIANT);
     }
 
-    function _configureAsDao(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d) private {
+    function _policy(address keeper, uint256 minStake) private pure returns (DisputesReadiness.Policy memory policy) {
+        policy.keepers = new address[](1);
+        policy.keepers[0] = keeper;
+        policy.minimumKeepers = 1;
+        policy.minimumStake = minStake;
+    }
+
+    function _configureAsDao(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d, address keeper)
+        private
+    {
         DisputesDaoFixture dao = DisputesDaoFixture(c.dao);
         dao.execute(
             d.sortition,
@@ -271,6 +280,11 @@ contract DeployDisputesTest is Test {
             );
         }
         dao.execute(c.rng, abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)));
+        if (!c.identity.useOptimisticIdentityRegistry) {
+            address[] memory accounts = new address[](1);
+            accounts[0] = keeper;
+            dao.execute(d.identityRegistry, abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)));
+        }
     }
 
     function _switchAgreement(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d) private {
@@ -288,7 +302,9 @@ contract DeployDisputesTest is Test {
         string memory json = vm.readFile(CONFIG);
         address dao = vm.parseJsonAddress(json, ".dao");
         vm.etch(dao, address(new DisputesDaoFixture()).code);
-        vm.etch(vm.parseJsonAddress(json, ".rng"), address(new DisputesRngFixture(dao)).code);
+        address rngAddr = vm.parseJsonAddress(json, ".rng");
+        vm.etch(rngAddr, address(new BlockHashRNG(dao, address(0), 30)).code);
+        vm.store(rngAddr, bytes32(0), bytes32(uint256(uint160(dao))));
         address prior = vm.parseJsonAddress(json, ".agreement.previousArbitrator");
         vm.etch(vm.parseJsonAddress(json, ".agreement.app"), address(new DisputesAgreementFixture(dao, prior)).code);
         bytes memory tokenCode = address(new MockMiniMeHoney("Synthetic Honey", "HNY")).code;

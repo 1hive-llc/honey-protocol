@@ -12,6 +12,7 @@ mkdir -p "$output" cache/disputes-local
 rehearsal_state="$(mktemp -d cache/disputes-local/rehearsal.XXXXXX)"
 export CUTOVER_REHEARSAL_CONFIG="$rehearsal_state/config.json"
 export DISPUTES_ADDRESSES="$rehearsal_state/addresses.json"
+export CUTOVER_VERIFICATION="$rehearsal_state/verification.json"
 
 documented_address() {
   awk -F'|' -v label="$1" '{

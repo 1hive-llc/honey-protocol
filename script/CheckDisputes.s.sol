@@ -9,13 +9,17 @@ import {
 } from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
 import {RatesConverter} from "../vendor/kleros-v2/contracts/src/arbitration/RatesConverter.sol";
 import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
+import {ISortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/interfaces/ISortitionModule.sol";
 import {DisputeKitClassic} from "../vendor/kleros-v2/contracts/src/arbitration/dispute-kits/DisputeKitClassic.sol";
 import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
 import {UUPSProxiable} from "../vendor/kleros-v2/contracts/src/proxy/UUPSProxiable.sol";
 import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
 import {IdentityRegistryEligibility} from "../src/court/IdentityRegistryEligibility.sol";
+import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
+import {IIdentityRegistry} from "../src/identity/IIdentityRegistry.sol";
 import {IdentityDelegationRegistry} from "../src/identity/IdentityDelegationRegistry.sol";
 import {OptimisticIdentityRegistry} from "../src/identity/OptimisticIdentityRegistry.sol";
+import {BlockHashRNG} from "../vendor/kleros-v2/contracts/src/rng/BlockhashRNG.sol";
 import {KlerosAgreementAdapter} from "../src/optimistic/KlerosAgreementAdapter.sol";
 import {KlerosOptimisticArbitratorAdapter} from "../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
 import {OptimisticExecutor} from "../src/optimistic/OptimisticExecutor.sol";
@@ -53,32 +57,40 @@ contract CheckDisputes is DisputesConfig {
 
     function run() external view {
         Deployment memory d = abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
+        string memory readiness = vm.readFile(vm.envString("CUTOVER_READINESS_CONFIG"));
+        DisputesReadiness.Policy memory policy = DisputesReadiness.Policy(
+            vm.parseJsonAddressArray(readiness, ".keepers"),
+            vm.parseJsonUint(readiness, ".minimumKeepers"),
+            vm.parseJsonUint(readiness, ".minimumStake")
+        );
         bytes32 mode = keccak256(bytes(vm.envOr("DISPUTES_CHECK_MODE", string("pre-cutover"))));
         if (mode == keccak256("pre-setup")) {
-            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreSetup);
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreSetup, policy);
         } else if (mode == keccak256("pre-cutover")) {
-            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreCutover);
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreCutover, policy);
         } else if (mode == keccak256("before-agreement-switch")) {
-            check(vm.envString("DISPUTES_CONFIG"), d, Mode.BeforeAgreementSwitch);
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.BeforeAgreementSwitch, policy);
         } else if (mode == keccak256("post-cutover")) {
-            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PostCutover);
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PostCutover, policy);
         } else {
             revert InvalidCheckMode();
         }
     }
 
-    function check(string memory path, Deployment memory d, Mode mode) public view {
+    function check(string memory path, Deployment memory d, Mode mode, DisputesReadiness.Policy memory policy)
+        public
+        view
+    {
         Config memory config = readConfig(path);
         console2.log("| Check | Result |");
         console2.log("| --- | --- |");
         uint256 failures = _checkOwners(config, d, mode) + _checkCore(config, d, mode)
-            + _checkWeighting(config, d, mode) + _checkStakeRegistry(config, d, mode)
-            + _checkApplications(config, d, mode);
+            + _checkWeighting(config, d, mode) + _checkIdentityPolicy(config, d, mode, policy)
+            + _checkStakeRegistry(config, d, mode) + _checkApplications(config, d, mode);
         failures += _row(
             "Readiness guard bytecode", d.readinessGuard.codehash == keccak256(type(DisputesReadiness).runtimeCode)
         );
         failures += _row("No deployer or EOA holds any protocol role", _noDeployerOrEoaRoles(config, d, mode));
-        failures += _row("No Core or Classic kit Honey allowances to stack addresses", _noStackAllowances(config, d));
         if (_expectsPaused(mode)) failures += _checkFreshState(d, mode);
         console2.log("| Fee changes | Keep round-zero quotes within the bonds of every open challenge |");
         if (failures != 0) revert DisputesChecksFailed(failures);
@@ -98,10 +110,15 @@ contract CheckDisputes is DisputesConfig {
             "Core guardian",
             KlerosCore(payable(d.core)).guardian() == c.guardian && c.guardian == c.dao && c.dao.code.length > 0
         );
+        BlockHashRNG rng = BlockHashRNG(c.rng);
+        bool rngDirect = c.rng.code.length > 0 && vm.load(c.rng, IMPLEMENTATION_SLOT) == bytes32(0)
+            && vm.load(c.rng, ADMIN_SLOT) == bytes32(0) && vm.load(c.rng, BEACON_SLOT) == bytes32(0);
+        bool rngIdle = mode == Mode.PostCutover
+            || (rng.requestTimestamp() == 0 && !rng.isRandomnessReady() && rng.getRandomnessReadyTimestamp() == 0);
         failures += _row(
-            "Randomness owner and consumer",
-            IDisputesRandomnessGovernance(c.rng).owner() == c.dao
-                && IDisputesRandomnessGovernance(c.rng).consumer() == (mode == Mode.PreSetup ? address(0) : d.sortition)
+            "Randomness owner, consumer, lookahead and state",
+            rngDirect && rng.owner() == c.dao && rng.consumer() == (mode == Mode.PreSetup ? address(0) : d.sortition)
+                && rng.lookaheadTime() > 0 && rngIdle
         );
     }
 
@@ -267,6 +284,13 @@ contract CheckDisputes is DisputesConfig {
                 && weighting.usesIdentityWeight(AUTOMATION) && weighting.effectiveStake(HUMAN, address(0), 100) == 10
         );
         failures += _row(
+            "Sortition phase and draws",
+            mode == Mode.PostCutover
+                || (sortition.phase() == ISortitionModule.Phase.staking
+                    && sortition.disputesWithoutJurors() == 0
+                    && sortition.randomNumber() == 0)
+        );
+        failures += _row(
             "Eligibility and consent registry links",
             address(eligibility.identityRegistry()) == expectedIdentities
                 && address(eligibility.delegationRegistry()) == d.delegationRegistry
@@ -274,6 +298,57 @@ contract CheckDisputes is DisputesConfig {
                 && address(delegation.identityRegistry()) == expectedIdentities
                 && address(delegation.sortition()) == d.sortition
         );
+    }
+
+    function _checkIdentityPolicy(
+        Config memory c,
+        Deployment memory d,
+        Mode mode,
+        DisputesReadiness.Policy memory policy
+    ) private view returns (uint256 failures) {
+        bool validPolicy = policy.minimumKeepers > 0 && policy.minimumKeepers <= policy.keepers.length
+            && policy.minimumStake > 0;
+        for (uint256 i; validPolicy && i < policy.keepers.length; ++i) {
+            if (policy.keepers[i] == address(0)) {
+                validPolicy = false;
+                break;
+            }
+            for (uint256 j; j < i; ++j) {
+                if (policy.keepers[i] == policy.keepers[j]) {
+                    validPolicy = false;
+                    break;
+                }
+            }
+        }
+        failures += _row("Readiness Keeper policy shape", validPolicy);
+        if (c.identity.useOptimisticIdentityRegistry || !validPolicy) return failures;
+
+        IdentityRegistry reg = IdentityRegistry(d.identityRegistry);
+        bool enrollmentOk = true;
+        if (mode == Mode.PreSetup) {
+            if (reg.isVerified(c.deployer) || reg.hasUniqueUserId(c.deployer)) enrollmentOk = false;
+            for (uint256 i; enrollmentOk && i < policy.keepers.length; ++i) {
+                address k = policy.keepers[i];
+                if (
+                    reg.isVerified(k) || reg.hasUniqueUserId(k)
+                        || reg.statusOf(k) != IIdentityRegistry.IdentityStatus.None
+                ) {
+                    enrollmentOk = false;
+                }
+            }
+            failures += _row("No listed Keepers enrolled before setup", enrollmentOk);
+        } else {
+            for (uint256 i; enrollmentOk && i < policy.keepers.length; ++i) {
+                address k = policy.keepers[i];
+                if (
+                    !reg.isVerified(k) || !reg.hasUniqueUserId(k) || reg.uniqueUserId(k) != k
+                        || reg.statusOf(k) != IIdentityRegistry.IdentityStatus.Verified
+                ) {
+                    enrollmentOk = false;
+                }
+            }
+            failures += _row("Approved Keepers verified and self-linked", enrollmentOk);
+        }
     }
 
     function _checkStakeRegistry(Config memory c, Deployment memory d, Mode mode)
@@ -451,43 +526,6 @@ contract CheckDisputes is DisputesConfig {
                     || d.agreementAdapter.code.length == 0 || d.sortition.code.length == 0
             ) return false;
             if (c.identity.useOptimisticIdentityRegistry && d.optimisticIdentityRegistry.code.length == 0) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    function _noStackAllowances(Config memory c, Deployment memory d) private view returns (bool) {
-        address[25] memory spenders = [
-            c.deployer,
-            c.dao,
-            c.rng,
-            c.honey,
-            c.wrappedNative,
-            c.agreement.app,
-            d.agreementAdapter,
-            d.approveAndCallAdapter,
-            d.contentManager,
-            d.core,
-            d.coreImplementation,
-            d.delegationRegistry,
-            d.disputeKit,
-            d.disputeKitImplementation,
-            d.eligibility,
-            d.executor,
-            d.identityRegistry,
-            d.optimisticAdapter,
-            d.optimisticIdentityRegistry,
-            d.ratesConverter,
-            d.readinessGuard,
-            d.sortition,
-            d.sortitionImplementation,
-            d.stakeRegistry,
-            d.weighting
-        ];
-        IERC20 token = IERC20(c.honey);
-        for (uint256 i; i < spenders.length; ++i) {
-            if (token.allowance(d.core, spenders[i]) != 0 || token.allowance(d.disputeKit, spenders[i]) != 0) {
                 return false;
             }
         }

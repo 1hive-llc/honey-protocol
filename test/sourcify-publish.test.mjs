@@ -13,7 +13,9 @@ const rpcUrl = 'https://rpc.invalid/synthetic';
 const sourcify = 'https://sourcify.dev/server/';
 const compiler = '0.8.30+commit.73712a01';
 const contract = 'src/Synthetic.sol:Synthetic';
+const proxyContract = 'src/Proxy.sol:Proxy';
 const compiledCode = '0x610000600052a164736f6c634300081e000a';
+const proxyCode = '0x6001600052a164736f6c634300081e000a';
 const deployedCode = '0x61cafe600052a2646970667358221220' + 'ab'.repeat(32) + '64736f6c634300081e0033';
 
 function fixture(t) {
@@ -29,14 +31,14 @@ function fixture(t) {
   function addresses(address = proxy) {
     return write('addresses.json', [{ name: 'Synthetic', address }]);
   }
-  function artifact(name = 'Synthetic') {
+  function artifact(name = 'Synthetic', code = compiledCode, immutables = { 23: [{ start: 1, length: 2 }] }) {
     write(`out/${name}.sol/${name}.json`, {
       metadata: { compiler: { version: compiler }, settings: { compilationTarget: {
         [`src/${name}.sol`]: name,
       } } },
       deployedBytecode: {
-        object: compiledCode,
-        immutableReferences: { 23: [{ start: 1, length: 2 }] },
+        object: code,
+        immutableReferences: immutables,
       },
     });
   }
@@ -73,20 +75,27 @@ function mockDeployment({ implementations = {}, runtimes = {}, published = {}, s
           return Response.json({ result: runtimes[params[0]] ?? '0x' });
         }
         const address = new URL(url).pathname.split('/').at(-1);
-        assert.equal(url, `${sourcify}v2/contract/100/${address}?fields=compilation.fullyQualifiedName`);
+        assert.equal(
+          url,
+          `${sourcify}v2/contract/100/${address}?fields=compilation.fullyQualifiedName,compilation.compilerVersion`,
+        );
         assert.equal(options.method, undefined);
         requests.push(['lookup', address]);
         if (statuses[address]) return new Response(null, { status: statuses[address] });
         if (published[address] === null) return Response.json({ match: null });
         if (!published[address]) return new Response(null, { status: 404 });
-        return Response.json({ match: 'exact_match', compilation: { fullyQualifiedName: published[address] } });
+        const entry = typeof published[address] === 'string'
+          ? { match: 'exact_match', compilation: { fullyQualifiedName: published[address], compilerVersion: compiler } }
+          : published[address];
+        return Response.json(entry);
       },
     },
   };
 }
 
 test('reads Forge creations and factory children alongside an address list', async t => {
-  const { write } = fixture(t);
+  const { write, artifact, artifactsDir } = fixture(t);
+  artifact();
   const broadcast = write('broadcast/Synthetic.s.sol/100/run-latest.json', {
     transactions: [
       { transactionType: 'CREATE', contractName: 'SyntheticProxy', contractAddress: proxy },
@@ -99,8 +108,11 @@ test('reads Forge creations and factory children alongside an address list', asy
     receipts: [{ transactionHash: 'failed', status: '0x0' }],
   });
   const list = write('addresses.json', [{ name: 'FactoryChild', address: child }]);
-  const mocked = mockDeployment({ published: { [proxy]: contract, [child]: contract, [impl]: contract } });
-  assert.equal(await main([broadcast, list, '--check'], mocked.options), 0);
+  const mocked = mockDeployment({
+    runtimes: { [proxy]: deployedCode, [child]: deployedCode, [impl]: deployedCode },
+    published: { [proxy]: contract, [child]: contract, [impl]: contract },
+  });
+  assert.equal(await main([broadcast, list, '--check'], { ...mocked.options, artifactsDir }), 0);
   assert.deepEqual(mocked.requests.filter(([method]) => method === 'lookup'), [
     ['lookup', proxy], ['lookup', child], ['lookup', impl],
   ]);
@@ -108,15 +120,19 @@ test('reads Forge creations and factory children alongside an address list', asy
 });
 
 test('discovers and checks the ERC-1967 implementation and deduplicates addresses', async t => {
-  const { addresses } = fixture(t);
+  const { addresses, artifact, artifactsDir } = fixture(t);
+  artifact();
+  artifact('Proxy', proxyCode, {});
   const mocked = mockDeployment({
     implementations: { [proxy]: impl, [impl]: proxy },
-    published: { [proxy]: 'src/Proxy.sol:Proxy', [impl]: contract },
+    runtimes: { [proxy]: proxyCode, [impl]: deployedCode },
+    published: { [proxy]: proxyContract, [impl]: contract },
   });
-  assert.equal(await main([addresses(), '--check'], mocked.options), 0);
+  assert.equal(await main([addresses(), '--check'], { ...mocked.options, artifactsDir }), 0);
   assert.deepEqual(mocked.requests, [
-    ['eth_chainId'], ['eth_getStorageAt', proxy, slot, 'latest'], ['lookup', proxy],
-    ['eth_getStorageAt', impl, slot, 'latest'], ['lookup', impl],
+    ['eth_chainId'],
+    ['eth_getStorageAt', proxy, slot, 'latest'], ['eth_getCode', proxy, 'latest'], ['lookup', proxy],
+    ['eth_getStorageAt', impl, slot, 'latest'], ['eth_getCode', impl, 'latest'], ['lookup', impl],
   ]);
   assert.match(mocked.tables[0], /Synthetic implementation/);
 });
@@ -144,10 +160,27 @@ test('matches actual runtime despite different metadata and an immutable value',
 test('does not ignore runtime differences outside metadata and immutables', async t => {
   const { addresses, artifact, artifactsDir } = fixture(t);
   artifact();
-  const mocked = mockDeployment({ runtimes: { [proxy]: deployedCode.replace('600052', '600055') } });
+  const mocked = mockDeployment({
+    runtimes: { [proxy]: deployedCode.replace('600052', '600055') },
+    published: { [proxy]: contract },
+  });
   assert.equal(await main([addresses()], { ...mocked.options, artifactsDir }), 1);
   assert.deepEqual(mocked.forgeCalls, []);
   assert.match(mocked.tables[0], /No matching local artifact/);
+});
+
+test('rejects an existing Sourcify match that is not the exact reviewed build', async t => {
+  const { addresses, artifact, artifactsDir } = fixture(t);
+  artifact();
+  for (const [label, entry, expected] of [
+    ['partial match', { match: 'match', compilation: { fullyQualifiedName: contract, compilerVersion: compiler } }, /partial Sourcify match/],
+    ['wrong contract', { match: 'exact_match', compilation: { fullyQualifiedName: proxyContract, compilerVersion: compiler } }, /published contract mismatch/],
+    ['wrong compiler', { match: 'exact_match', compilation: { fullyQualifiedName: contract, compilerVersion: '0.8.29+commit.00000000' } }, /published compiler mismatch/],
+  ]) {
+    const mocked = mockDeployment({ runtimes: { [proxy]: deployedCode }, published: { [proxy]: entry } });
+    assert.equal(await main([addresses(), '--check'], { ...mocked.options, artifactsDir }), 1, label);
+    assert.match(mocked.tables[0], expected, label);
+  }
 });
 
 test('leaves ambiguous normalized matches unpublished', async t => {
@@ -161,19 +194,23 @@ test('leaves ambiguous normalized matches unpublished', async t => {
 });
 
 test('check-only exits non-zero for missing source and prints the exact table', async t => {
-  const { write } = fixture(t);
+  const { write, artifact, artifactsDir } = fixture(t);
+  artifact();
   const list = write('addresses.json', [{ name: 'Synthetic', address: proxy }, { name: 'Child', address: child }]);
-  const mocked = mockDeployment({ published: { [proxy]: contract, [child]: null } });
-  assert.equal(await main(['--check', list], mocked.options), 1);
+  const mocked = mockDeployment({
+    runtimes: { [proxy]: deployedCode, [child]: deployedCode },
+    published: { [proxy]: contract, [child]: null },
+  });
+  assert.equal(await main(['--check', list], { ...mocked.options, artifactsDir }), 1);
   assert.deepEqual(mocked.forgeCalls, []);
   assert.deepEqual(mocked.requests.map(([method]) => method), [
-    'eth_chainId', 'eth_getStorageAt', 'lookup', 'eth_getStorageAt', 'lookup',
+    'eth_chainId', 'eth_getStorageAt', 'eth_getCode', 'lookup', 'eth_getStorageAt', 'eth_getCode', 'lookup',
   ]);
   assert.deepEqual(mocked.tables, [
     'Name       Address                                     Contract                     Status\n' +
     '---------  ------------------------------------------  ---------------------------  -----------\n' +
     'Synthetic  0x1111111111111111111111111111111111111111  src/Synthetic.sol:Synthetic  published\n' +
-    'Child      0x2222222222222222222222222222222222222222  -                            unpublished',
+    'Child      0x2222222222222222222222222222222222222222  src/Synthetic.sol:Synthetic  unpublished',
   ]);
 });
 
@@ -187,9 +224,10 @@ test('does not count a successful Forge exit as publication', async t => {
 });
 
 test('does not submit when the Sourcify lookup fails', async t => {
-  const { addresses } = fixture(t);
-  const mocked = mockDeployment({ statuses: { [proxy]: 503 } });
-  assert.equal(await main([addresses()], mocked.options), 1);
+  const { addresses, artifact, artifactsDir } = fixture(t);
+  artifact();
+  const mocked = mockDeployment({ runtimes: { [proxy]: deployedCode }, statuses: { [proxy]: 503 } });
+  assert.equal(await main([addresses()], { ...mocked.options, artifactsDir }), 1);
   assert.deepEqual(mocked.forgeCalls, []);
   assert.match(mocked.tables[0], /Sourcify lookup failed/);
 });
