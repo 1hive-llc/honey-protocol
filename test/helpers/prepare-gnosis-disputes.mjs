@@ -1,5 +1,4 @@
-import { resolve } from 'node:path';
-import { actor, anvil, cast, deployStack, fixtureConfig, writeJson } from './disputes-anvil.mjs';
+import { actor, anvil, cast, deployStack, fixtureConfig } from './disputes-anvil.mjs';
 
 const [endpoint, directory] = process.argv.slice(2);
 const node = anvil(endpoint, directory);
@@ -27,6 +26,4 @@ config.content.treasury = CUTOVER_POOL;
 const deployment = await deployStack(node, directory, config, {
   keepers: [keeper], minimumKeepers: 1, minimumStake: String(config.human.minStake),
 });
-const report = await deployment.scan();
-writeJson(resolve(directory, 'attestation.json'), report);
-process.stdout.write(keeper + ' ' + String(report.blockNumber) + '\n');
+process.stdout.write(keeper + ' ' + String(deployment.blockNumber) + '\n');

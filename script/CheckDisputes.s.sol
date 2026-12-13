@@ -11,6 +11,7 @@ import {RatesConverter} from "../vendor/kleros-v2/contracts/src/arbitration/Rate
 import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
 import {DisputeKitClassic} from "../vendor/kleros-v2/contracts/src/arbitration/dispute-kits/DisputeKitClassic.sol";
 import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
+import {UUPSProxiable} from "../vendor/kleros-v2/contracts/src/proxy/UUPSProxiable.sol";
 import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
 import {IdentityRegistryEligibility} from "../src/court/IdentityRegistryEligibility.sol";
 import {IdentityDelegationRegistry} from "../src/identity/IdentityDelegationRegistry.sol";
@@ -22,6 +23,7 @@ import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdap
 import {StakeContext} from "../src/staking/StakeContext.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {IERC20} from "../src/token/IERC20.sol";
+import {DisputesReadiness} from "./cutover/DisputesReadiness.sol";
 import {DisputesConfig, IDisputesAgreementSettings, IDisputesRandomnessGovernance} from "./DisputesConfig.sol";
 
 interface IOwnedDisputesComponent {
@@ -31,16 +33,18 @@ interface IOwnedDisputesComponent {
 
 contract CheckDisputes is DisputesConfig {
     bytes32 private constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+    bytes32 private constant ADMIN_SLOT = 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
+    bytes32 private constant BEACON_SLOT = 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
     bytes32 private constant INITIALIZATION_SLOT = 0xf0c57e16840df040f15088dc2f81fe391c3923bec73e23a9662efc9c229c6a0e;
 
     // These dynamic-array length slots are pinned to the compiled KlerosCore layout.
     bytes32 private constant COURTS_SLOT = bytes32(uint256(5));
 
     enum Mode {
+        PreSetup,
         PreCutover,
-        PostCutover,
-        PreHandover,
-        BeforeAgreementSwitch
+        BeforeAgreementSwitch,
+        PostCutover
     }
 
     error InvalidCheckMode();
@@ -50,14 +54,14 @@ contract CheckDisputes is DisputesConfig {
     function run() external view {
         Deployment memory d = abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
         bytes32 mode = keccak256(bytes(vm.envOr("DISPUTES_CHECK_MODE", string("pre-cutover"))));
-        if (mode == keccak256("pre-cutover")) {
+        if (mode == keccak256("pre-setup")) {
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreSetup);
+        } else if (mode == keccak256("pre-cutover")) {
             check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreCutover);
-        } else if (mode == keccak256("post-cutover")) {
-            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PostCutover);
-        } else if (mode == keccak256("pre-handover")) {
-            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PreHandover);
         } else if (mode == keccak256("before-agreement-switch")) {
             check(vm.envString("DISPUTES_CONFIG"), d, Mode.BeforeAgreementSwitch);
+        } else if (mode == keccak256("post-cutover")) {
+            check(vm.envString("DISPUTES_CONFIG"), d, Mode.PostCutover);
         } else {
             revert InvalidCheckMode();
         }
@@ -68,49 +72,50 @@ contract CheckDisputes is DisputesConfig {
         console2.log("| Check | Result |");
         console2.log("| --- | --- |");
         uint256 failures = _checkOwners(config, d, mode) + _checkCore(config, d, mode)
-            + _checkWeighting(config, d, mode) + _checkStakeRegistry(config, d) + _checkApplications(config, d, mode);
+            + _checkWeighting(config, d, mode) + _checkStakeRegistry(config, d, mode)
+            + _checkApplications(config, d, mode);
         failures += _row(
-            "Deployer transaction count",
-            vm.getNonce(config.deployer) == expectedDeployNonce(config.identity.useOptimisticIdentityRegistry)
+            "Readiness guard bytecode", d.readinessGuard.codehash == keccak256(type(DisputesReadiness).runtimeCode)
         );
+        failures += _row("No deployer or EOA holds any protocol role", _noDeployerOrEoaRoles(config, d, mode));
         failures += _row("No Core or Classic kit Honey allowances to stack addresses", _noStackAllowances(config, d));
-        if (_expectsPaused(mode)) failures += _checkFreshState(d);
+        if (_expectsPaused(mode)) failures += _checkFreshState(d, mode);
         console2.log("| Fee changes | Keep round-zero quotes within the bonds of every open challenge |");
         if (failures != 0) revert DisputesChecksFailed(failures);
     }
 
     function _checkOwners(Config memory c, Deployment memory d, Mode mode) private view returns (uint256 failures) {
-        address owner = mode == Mode.PreHandover ? c.deployer : c.dao;
-        address pending = mode == Mode.PreHandover ? c.dao : address(0);
-        failures += _owner("Core owner", d.core, owner, pending);
-        failures += _owner("Sortition owner", d.sortition, owner, pending);
-        failures += _owner("Classic dispute kit owner", d.disputeKit, owner, pending);
-        failures += _owner("Rates converter owner", d.ratesConverter, owner, pending);
-        failures += _owner("StakeRegistry owner", d.stakeRegistry, owner, pending);
-        failures += _owner("Identity registry owner", d.identityRegistry, c.dao, address(0));
-        failures += _owner("Optimistic executor owner", d.executor, owner, pending);
-        failures += _owner("Optimistic adapter owner", d.optimisticAdapter, owner, pending);
-        failures += _owner("Content challenge owner", d.contentManager, owner, pending);
-        failures += _row("Core guardian", KlerosCore(payable(d.core)).guardian() == c.guardian && c.guardian == c.dao);
+        failures += _owner("Core owner", d.core, c.dao);
+        failures += _owner("Sortition owner", d.sortition, c.dao);
+        failures += _owner("Classic dispute kit owner", d.disputeKit, c.dao);
+        failures += _owner("Rates converter owner", d.ratesConverter, c.dao);
+        failures += _owner("StakeRegistry owner", d.stakeRegistry, c.dao);
+        failures += _owner("Identity registry owner", d.identityRegistry, c.dao);
+        failures += _owner("Optimistic executor owner", d.executor, c.dao);
+        failures += _owner("Optimistic adapter owner", d.optimisticAdapter, c.dao);
+        failures += _owner("Content challenge owner", d.contentManager, c.dao);
+        failures += _row(
+            "Core guardian",
+            KlerosCore(payable(d.core)).guardian() == c.guardian && c.guardian == c.dao && c.dao.code.length > 0
+        );
         failures += _row(
             "Randomness owner and consumer",
             IDisputesRandomnessGovernance(c.rng).owner() == c.dao
-                && IDisputesRandomnessGovernance(c.rng).consumer()
-                    == (mode == Mode.PreHandover ? address(0) : d.sortition)
+                && IDisputesRandomnessGovernance(c.rng).consumer() == (mode == Mode.PreSetup ? address(0) : d.sortition)
         );
     }
 
-    function _owner(string memory label, address target, address expected, address pending)
-        private
-        view
-        returns (uint256)
-    {
+    function _owner(string memory label, address target, address expected) private view returns (uint256) {
         IOwnedDisputesComponent owned = IOwnedDisputesComponent(target);
-        return _row(label, target.code.length > 0 && owned.owner() == expected && owned.pendingOwner() == pending);
+        return _row(
+            label,
+            target.code.length > 0 && expected.code.length > 0 && owned.owner() == expected
+                && owned.pendingOwner() == address(0)
+        );
     }
 
     function _expectsPaused(Mode mode) private pure returns (bool) {
-        return mode == Mode.PreHandover || mode == Mode.PreCutover;
+        return mode == Mode.PreSetup || mode == Mode.PreCutover;
     }
 
     function _checkCore(Config memory c, Deployment memory d, Mode mode) private view returns (uint256 failures) {
@@ -141,13 +146,27 @@ contract CheckDisputes is DisputesConfig {
         (bool humanOverride,,,,) = kit.courtIDToNextRoundSettings(HUMAN);
         (bool automationOverride,,,,) = kit.courtIDToNextRoundSettings(AUTOMATION);
         failures += _row("Appeals follow the configured hierarchy", !humanOverride && !automationOverride);
+        (uint64 rate, uint8 decimals) = RatesConverter(d.ratesConverter).currencyRates(honey);
+        failures += _row("Fee conversion rate", rate == c.core.feeRate && decimals == c.core.feeRateDecimals);
+
+        if (mode == Mode.PreSetup) {
+            failures += _court(core, HUMAN, 0, c.human, address(0), c.core.classicKit);
+            failures += _row(
+                "Honey staking and fee token deferred until setup vote",
+                address(core.pinakion()) == address(0) && !core.acceptedFeeTokens(honey)
+            );
+            failures += _row(
+                "Empty Core arbitrable allowlist before setup vote",
+                core.arbitrableWhitelistEnabled() && core.arbitrableWhitelistCount() == 0
+            );
+            return failures;
+        }
+
         failures += _court(core, HUMAN, 0, c.human, d.eligibility, c.core.classicKit);
         failures += _court(core, AUTOMATION, HUMAN, c.automation, d.eligibility, c.core.classicKit);
         failures += _row(
             "Honey staking and fee token", address(core.pinakion()) == c.honey && core.acceptedFeeTokens(honey)
         );
-        (uint64 rate, uint8 decimals) = RatesConverter(d.ratesConverter).currencyRates(honey);
-        failures += _row("Fee conversion rate", rate == c.core.feeRate && decimals == c.core.feeRateDecimals);
         if (rate != 0 && decimals == c.core.feeRateDecimals) {
             uint256 humanFee = core.convertEthToTokenAmount(honey, c.human.feePerKeeper);
             uint256 automationFee = core.convertEthToTokenAmount(honey, c.automation.feePerKeeper);
@@ -174,10 +193,17 @@ contract CheckDisputes is DisputesConfig {
     }
 
     function _proxy(string memory label, address proxy, address implementation) private view returns (uint256) {
+        bool validProxiable;
+        if (implementation.code.length > 0) {
+            try UUPSProxiable(implementation).proxiableUUID() returns (bytes32 slot) {
+                validProxiable = slot == IMPLEMENTATION_SLOT;
+            } catch {}
+        }
         return _row(
             label,
-            proxy != implementation && proxy.code.length > 0 && implementation.code.length > 0
+            proxy != implementation && proxy.code.length > 0 && implementation.code.length > 0 && validProxiable
                 && address(uint160(uint256(vm.load(proxy, IMPLEMENTATION_SLOT)))) == implementation
+                && vm.load(proxy, ADMIN_SLOT) == bytes32(0) && vm.load(proxy, BEACON_SLOT) == bytes32(0)
                 && uint256(vm.load(proxy, INITIALIZATION_SLOT)) == 1
                 && uint256(vm.load(implementation, INITIALIZATION_SLOT)) == type(uint64).max
                 && IOwnedDisputesComponent(implementation).owner() == address(0)
@@ -223,11 +249,13 @@ contract CheckDisputes is DisputesConfig {
         failures += _row(
             "Sortition tree branching",
             sortition.treeBranching(0) == c.core.treeBranching && sortition.treeBranching(HUMAN) == c.core.treeBranching
-                && sortition.treeBranching(AUTOMATION) == c.core.treeBranching
+                && (mode == Mode.PreSetup || sortition.treeBranching(AUTOMATION) == c.core.treeBranching)
         );
         failures += _row(
-            _expectsPaused(mode) ? "Weighting installed before stake" : "Stake weighting frozen",
-            address(sortition.stakeWeightStrategy()) == d.weighting
+            mode == Mode.PreSetup
+                ? "Weighting deferred until setup vote"
+                : (_expectsPaused(mode) ? "Weighting installed before stake" : "Stake weighting frozen"),
+            address(sortition.stakeWeightStrategy()) == (mode == Mode.PreSetup ? address(0) : d.weighting)
                 && (_expectsPaused(mode)
                         ? !sortition.stakingStarted() && sortition.totalStaked() == 0
                         : sortition.stakingStarted())
@@ -248,10 +276,24 @@ contract CheckDisputes is DisputesConfig {
         );
     }
 
-    function _checkStakeRegistry(Config memory c, Deployment memory d) private view returns (uint256 failures) {
+    function _checkStakeRegistry(Config memory c, Deployment memory d, Mode mode)
+        private
+        view
+        returns (uint256 failures)
+    {
         StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
         HoneyApproveAndCallAdapter intents = HoneyApproveAndCallAdapter(d.approveAndCallAdapter);
         failures += _row("StakeRegistry Honey token", address(ledger.stakeToken()) == c.honey);
+        if (mode == Mode.PreSetup) {
+            failures += _row(
+                "StakeRegistry managers and depositors deferred until setup vote",
+                ledger.managerContextCount() == 0 && ledger.depositorCount() == 0 && !ledger.depositsStarted()
+                    && ledger.totalDeposited() == 0 && address(intents.honey()) == c.honey
+                    && address(intents.stakeRegistry()) == d.stakeRegistry
+                    && address(intents.manager()) == d.contentManager
+            );
+            return failures;
+        }
         failures += _row(
             "Exact StakeRegistry managers",
             ledger.managerContextCount() == (c.identity.useOptimisticIdentityRegistry ? 4 : 1)
@@ -283,13 +325,19 @@ contract CheckDisputes is DisputesConfig {
                 && optimistic.openRulingFinalityDelay() == c.executor.finalityDelay
                 && keccak256(optimistic.automationCourtExtraData()) == keccak256(_optimisticExtraData(c))
         );
-        failures += _row(
-            "Exact optimistic dispute requesters",
-            optimistic.disputeRequesterCount() == (c.identity.useOptimisticIdentityRegistry ? 3 : 2)
-                && optimistic.disputeRequesters(d.executor) && optimistic.disputeRequesters(d.contentManager)
-                && optimistic.disputeRequesters(d.optimisticIdentityRegistry)
-                    == c.identity.useOptimisticIdentityRegistry
-        );
+        if (mode == Mode.PreSetup) {
+            failures += _row(
+                "Optimistic dispute requesters deferred until setup vote", optimistic.disputeRequesterCount() == 0
+            );
+        } else {
+            failures += _row(
+                "Exact optimistic dispute requesters",
+                optimistic.disputeRequesterCount() == (c.identity.useOptimisticIdentityRegistry ? 3 : 2)
+                    && optimistic.disputeRequesters(d.executor) && optimistic.disputeRequesters(d.contentManager)
+                    && optimistic.disputeRequesters(d.optimisticIdentityRegistry)
+                        == c.identity.useOptimisticIdentityRegistry
+            );
+        }
         failures += _row(
             "Agreement adapter immutables",
             address(agreement.core()) == d.core && address(agreement.honey()) == c.honey
@@ -302,8 +350,10 @@ contract CheckDisputes is DisputesConfig {
             address(content.stakeRegistry()) == d.stakeRegistry && address(content.arbitrator()) == d.optimisticAdapter
                 && content.responseDuration() == c.content.responseDuration
                 && content.sideFundingTarget() == c.content.sideFundingTarget
-                && content.treasury() == c.content.treasury && content.intentExecutorCount() == 1
-                && content.intentExecutors(d.approveAndCallAdapter)
+                && content.treasury() == c.content.treasury
+                && (mode == Mode.PreSetup
+                        ? content.intentExecutorCount() == 0
+                        : content.intentExecutorCount() == 1 && content.intentExecutors(d.approveAndCallAdapter))
         );
         if (c.identity.useOptimisticIdentityRegistry) {
             failures += _row(
@@ -320,7 +370,14 @@ contract CheckDisputes is DisputesConfig {
         } else {
             failures += _row("Optimistic identity registry disabled", d.optimisticIdentityRegistry == address(0));
         }
-        failures += _row("Executor agreement and arbitrator", _executorAgreementMatches(c, d));
+        failures += _row(
+            mode == Mode.PreSetup
+                ? "Executor agreement deferred until setup vote"
+                : "Executor agreement and arbitrator",
+            mode == Mode.PreSetup
+                ? OptimisticExecutor(payable(d.executor)).nextAgreementId() == 1
+                : _executorAgreementMatches(c, d)
+        );
     }
 
     function _executorAgreementMatches(Config memory c, Deployment memory d) private view returns (bool) {
@@ -373,6 +430,33 @@ contract CheckDisputes is DisputesConfig {
         }
     }
 
+    function _noDeployerOrEoaRoles(Config memory c, Deployment memory d, Mode mode) private view returns (bool) {
+        if (c.dao.code.length == 0 || c.deployer == c.dao) return false;
+        KlerosCore core = KlerosCore(payable(d.core));
+        StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
+        KlerosOptimisticArbitratorAdapter optimistic = KlerosOptimisticArbitratorAdapter(d.optimisticAdapter);
+        ContentChallengeManager content = ContentChallengeManager(d.contentManager);
+        IDisputesRandomnessGovernance rng = IDisputesRandomnessGovernance(c.rng);
+
+        if (
+            core.guardian() == c.deployer || core.arbitrableWhitelist(c.deployer) || ledger.depositors(c.deployer)
+                || optimistic.disputeRequesters(c.deployer) || content.intentExecutors(c.deployer)
+                || rng.owner() == c.deployer || rng.consumer() == c.deployer
+        ) return false;
+
+        if (mode != Mode.PreSetup) {
+            if (
+                d.approveAndCallAdapter.code.length == 0 || d.contentManager.code.length == 0
+                    || d.executor.code.length == 0 || d.optimisticAdapter.code.length == 0
+                    || d.agreementAdapter.code.length == 0 || d.sortition.code.length == 0
+            ) return false;
+            if (c.identity.useOptimisticIdentityRegistry && d.optimisticIdentityRegistry.code.length == 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     function _noStackAllowances(Config memory c, Deployment memory d) private view returns (bool) {
         address[25] memory spenders = [
             c.deployer,
@@ -410,14 +494,18 @@ contract CheckDisputes is DisputesConfig {
         return true;
     }
 
-    function _checkFreshState(Deployment memory d) private view returns (uint256 failures) {
+    function _checkFreshState(Deployment memory d, Mode mode) private view returns (uint256 failures) {
         StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
         failures += _row(
             "Backed StakeRegistry deposits and no scheduled managers",
             ledger.stakeToken().balanceOf(d.stakeRegistry) >= ledger.totalDeposited()
                 && ledger.pendingManagerCount() == 0
         );
-        failures += _row("Three configured core policies", uint256(vm.load(d.core, COURTS_SLOT)) == 3);
+        uint256 expectedCourts = mode == Mode.PreSetup ? 2 : 3;
+        failures += _row(
+            mode == Mode.PreSetup ? "Two initial core policies before setup" : "Three configured core policies",
+            uint256(vm.load(d.core, COURTS_SLOT)) == expectedCourts
+        );
         SortitionModule sortition = SortitionModule(d.sortition);
         failures += _row(
             "No delayed stake before activation",

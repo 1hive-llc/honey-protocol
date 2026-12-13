@@ -4,10 +4,20 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {DisputesConfig, IDisputesAgreementSettings, IDisputesRandomnessGovernance} from "../script/DisputesConfig.sol";
 import {DeployDisputes} from "../script/DeployDisputes.s.sol";
+import {CheckDisputes} from "../script/CheckDisputes.s.sol";
+import {ContentChallengeManager} from "../src/content/ContentChallengeManager.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
+import {IOptimisticArbitrator} from "../src/optimistic/IOptimisticArbitrator.sol";
+import {KlerosOptimisticArbitratorAdapter} from "../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
+import {OptimisticExecutor} from "../src/optimistic/OptimisticExecutor.sol";
+import {StakeContext} from "../src/staking/StakeContext.sol";
+import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
+import {IERC20} from "../src/token/IERC20.sol";
 import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
+import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
 import {MockMiniMeHoney} from "../src/mocks/MockMiniMeHoney.sol";
-import {KlerosCore} from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
+import {IERC20 as CoreToken, KlerosCore} from "../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
+import {ICourtEligibility} from "../vendor/kleros-v2/contracts/src/arbitration/interfaces/ICourtEligibility.sol";
 import {IRNG} from "../vendor/kleros-v2/contracts/src/rng/IRNG.sol";
 
 contract DisputesDaoFixture {
@@ -26,8 +36,12 @@ contract DisputesDaoFixture {
     function executeBatch(address[] calldata targets, bytes[] calldata calls) external {
         require(msg.sender == operator && targets.length == calls.length);
         for (uint256 i; i < targets.length; ++i) {
-            (bool ok,) = targets[i].call(calls[i]);
-            require(ok);
+            (bool ok, bytes memory reason) = targets[i].call(calls[i]);
+            if (!ok) {
+                assembly ("memory-safe") {
+                    revert(add(reason, 32), mload(reason))
+                }
+            }
         }
     }
 }
@@ -89,22 +103,29 @@ contract DeployDisputesTest is Test {
     string private constant VARIANT = "cache/disputes-test-variant.json";
     string private constant CONFIG = "script/config/disputes.example.json";
 
-    function testDeployDisputesAndStakeAfterDaoHandover() public {
+    function testDeployDisputesAndStakeAfterDaoSetup() public {
         _installFixtures();
         DeployDisputes deployer = new DeployDisputes();
+        CheckDisputes checker = new CheckDisputes();
         DisputesConfig.Config memory c = deployer.readConfig(CONFIG);
+        // Any funded account may deploy, including one with a non-zero nonce.
+        vm.setNonce(c.deployer, 7);
         vm.setEnv("DISPUTES_CONFIG", CONFIG);
         DisputesConfig.Deployment memory d = deployer.run();
         assertLe(d.coreImplementation.code.length, 24_576);
         KlerosCore core = KlerosCore(payable(d.core));
         assertTrue(core.paused());
         assertTrue(core.arbitrableWhitelistEnabled());
-        assertEq(core.pendingOwner(), c.dao);
-        assertEq(core.owner(), c.deployer);
-
-        _accept(c, d);
+        assertEq(core.owner(), c.dao);
+        assertEq(core.pendingOwner(), address(0));
         assertEq(IdentityRegistry(d.identityRegistry).owner(), c.dao);
         assertEq(d.optimisticIdentityRegistry, address(0));
+
+        checker.check(CONFIG, d, CheckDisputes.Mode.PreSetup);
+
+        _configureAsDao(c, d);
+        checker.check(CONFIG, d, CheckDisputes.Mode.PreCutover);
+
         DisputesDaoFixture(c.dao).execute(d.core, abi.encodeCall(KlerosCore.unpause, ()));
 
         address[] memory accounts = new address[](1);
@@ -116,8 +137,10 @@ contract DeployDisputesTest is Test {
         assertTrue(honey.approve(d.core, c.human.minStake));
         core.setStake(1, c.human.minStake);
         assertTrue(SortitionModule(d.sortition).stakingStarted());
+        checker.check(CONFIG, d, CheckDisputes.Mode.BeforeAgreementSwitch);
         _switchAgreement(c, d);
         assertEq(IDisputesAgreementSettings(c.agreement.app).getCurrentSettingId(), 1);
+        checker.check(CONFIG, d, CheckDisputes.Mode.PostCutover);
         core.setStake(1, 0);
         assertEq(honey.balanceOf(address(this)), c.human.minStake);
     }
@@ -128,31 +151,124 @@ contract DeployDisputesTest is Test {
         vm.writeJson("true", VARIANT, ".identity.useOptimisticIdentityRegistry");
         vm.writeJson("1", VARIANT, ".identity.challengeBond");
         DeployDisputes deployer = new DeployDisputes();
+        CheckDisputes checker = new CheckDisputes();
         vm.expectRevert(abi.encodeWithSelector(DisputesConfig.InvalidConfig.selector, "round-zero fee exceeds bond"));
         deployer.deploy(VARIANT);
         vm.writeJson(vm.toString(uint256(10 ether)), VARIANT, ".identity.challengeBond");
         DisputesConfig.Config memory c = deployer.readConfig(VARIANT);
         DisputesConfig.Deployment memory d = deployer.deploy(VARIANT);
         assertGt(d.optimisticIdentityRegistry.code.length, 0);
-        assertEq(vm.getNonce(c.deployer), deployer.expectedDeployNonce(true));
-        _accept(c, d);
+        checker.check(VARIANT, d, CheckDisputes.Mode.PreSetup);
+        _configureAsDao(c, d);
+        checker.check(VARIANT, d, CheckDisputes.Mode.PreCutover);
         vm.removeFile(VARIANT);
     }
 
-    function _accept(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d) private {
+    function _configureAsDao(DisputesConfig.Config memory c, DisputesConfig.Deployment memory d) private {
         DisputesDaoFixture dao = DisputesDaoFixture(c.dao);
-        address[8] memory owned = [
-            d.core,
+        dao.execute(
             d.sortition,
-            d.disputeKit,
-            d.ratesConverter,
-            d.stakeRegistry,
+            abi.encodeCall(SortitionModule.changeStakeWeightStrategy, (HoneyStakeWeightStrategy(d.weighting)))
+        );
+        uint256[4] memory humanPeriods =
+            [c.human.periods[0], c.human.periods[1], c.human.periods[2], c.human.periods[3]];
+        dao.execute(
+            d.core,
+            abi.encodeCall(
+                KlerosCore.changeCourtParameters,
+                (
+                    1,
+                    c.human.hiddenVotes,
+                    c.human.minStake,
+                    c.human.alpha,
+                    c.human.feePerKeeper,
+                    c.human.keepersForAppealJump,
+                    humanPeriods,
+                    ICourtEligibility(d.eligibility)
+                )
+            )
+        );
+        uint256[] memory kits = new uint256[](1);
+        kits[0] = c.core.classicKit;
+        uint256[4] memory autoPeriods =
+            [c.automation.periods[0], c.automation.periods[1], c.automation.periods[2], c.automation.periods[3]];
+        dao.execute(
+            d.core,
+            abi.encodeCall(
+                KlerosCore.createCourt,
+                (
+                    1,
+                    c.automation.hiddenVotes,
+                    c.automation.minStake,
+                    c.automation.alpha,
+                    c.automation.feePerKeeper,
+                    c.automation.keepersForAppealJump,
+                    autoPeriods,
+                    abi.encode(c.core.treeBranching),
+                    kits,
+                    ICourtEligibility(d.eligibility)
+                )
+            )
+        );
+        dao.execute(d.core, abi.encodeCall(KlerosCore.changePinakion, (CoreToken(c.honey))));
+        dao.execute(d.core, abi.encodeCall(KlerosCore.changeAcceptedFeeTokens, (CoreToken(c.honey), true)));
+        dao.execute(d.core, abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.optimisticAdapter, true)));
+        dao.execute(d.core, abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.agreementAdapter, true)));
+        dao.execute(
             d.executor,
+            abi.encodeCall(
+                OptimisticExecutor.createAgreement,
+                (
+                    IERC20(c.honey),
+                    IOptimisticArbitrator(d.optimisticAdapter),
+                    c.executor.submitterBond,
+                    c.executor.challengerBond,
+                    c.executor.challengeDuration,
+                    c.executor.responseDuration,
+                    c.executor.executionWindow,
+                    c.executor.metadataURI
+                )
+            )
+        );
+        dao.execute(
+            d.contentManager, abi.encodeCall(ContentChallengeManager.setIntentExecutor, (d.approveAndCallAdapter, true))
+        );
+        dao.execute(d.stakeRegistry, abi.encodeCall(StakeRegistry.setDepositor, (d.approveAndCallAdapter, true)));
+        dao.execute(
+            d.stakeRegistry,
+            abi.encodeCall(StakeRegistry.setManager, (StakeContext.CONTENT_CHALLENGE, d.contentManager))
+        );
+        dao.execute(
             d.optimisticAdapter,
-            d.contentManager
-        ];
-        for (uint256 i; i < owned.length; ++i) {
-            dao.execute(owned[i], abi.encodeWithSignature("acceptOwnership()"));
+            abi.encodeCall(KlerosOptimisticArbitratorAdapter.setDisputeRequester, (d.contentManager, true))
+        );
+        dao.execute(
+            d.optimisticAdapter,
+            abi.encodeCall(KlerosOptimisticArbitratorAdapter.setDisputeRequester, (d.executor, true))
+        );
+        if (c.identity.useOptimisticIdentityRegistry) {
+            dao.execute(
+                d.stakeRegistry,
+                abi.encodeCall(StakeRegistry.setManager, (StakeContext.IDENTITY_BOND, d.optimisticIdentityRegistry))
+            );
+            dao.execute(
+                d.stakeRegistry,
+                abi.encodeCall(
+                    StakeRegistry.setManager, (StakeContext.REGISTRY_CHALLENGE_BOND, d.optimisticIdentityRegistry)
+                )
+            );
+            dao.execute(
+                d.stakeRegistry,
+                abi.encodeCall(
+                    StakeRegistry.setManager, (StakeContext.REGISTRY_RESPONSE_BOND, d.optimisticIdentityRegistry)
+                )
+            );
+            dao.execute(
+                d.optimisticAdapter,
+                abi.encodeCall(
+                    KlerosOptimisticArbitratorAdapter.setDisputeRequester, (d.optimisticIdentityRegistry, true)
+                )
+            );
         }
         dao.execute(c.rng, abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)));
     }

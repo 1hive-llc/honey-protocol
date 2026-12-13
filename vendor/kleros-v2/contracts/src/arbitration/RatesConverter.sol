@@ -20,7 +20,7 @@ contract RatesConverter is IRatesConverter {
     // *             Storage               * //
     // ************************************* //
 
-    address public owner = msg.sender;
+    address public owner;
     mapping(IERC20 => CurrencyRate) public currencyRates; // The rate of each token denominated in ETH.
     address public pendingOwner;
 
@@ -33,6 +33,23 @@ contract RatesConverter is IRatesConverter {
     /// @param _rateInEth The new rate of the fee token in ETH.
     /// @param _rateDecimals The new decimals of the fee token rate.
     event NewCurrencyRate(IERC20 indexed _feeToken, uint64 _rateInEth, uint8 _rateDecimals);
+
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
+
+    // ************************************* //
+    // *            Constructor            * //
+    // ************************************* //
+
+    constructor(address _owner, IERC20 _feeToken, uint64 _rateInEth, uint8 _rateDecimals) {
+        owner = _owner == address(0) ? msg.sender : _owner;
+        emit OwnershipTransferred(address(0), owner);
+        if (address(_feeToken) != address(0)) {
+            currencyRates[_feeToken].rateInEth = _rateInEth;
+            currencyRates[_feeToken].rateDecimals = _rateDecimals;
+            emit NewCurrencyRate(_feeToken, _rateInEth, _rateDecimals);
+        }
+    }
 
     // ************************************* //
     // *        Function Modifiers         * //
@@ -61,9 +78,6 @@ contract RatesConverter is IRatesConverter {
         owner = msg.sender;
         delete pendingOwner;
     }
-
-    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
-    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
     /// @notice Changes the currency rate of a fee token.
     /// @param _feeToken The fee token.

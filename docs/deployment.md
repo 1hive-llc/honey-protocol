@@ -28,7 +28,7 @@ outside the repository. The example addresses and amounts are for local fixtures
 
 | Field | Input |
 | --- | --- |
-| `chainId`, `deployer` | Expected chain ID and signer address. Use the same address as the Foundry signer. |
+| `chainId`, `deployer` | Expected chain ID and signer address. Use the same address as the Foundry signer. Any funded account may deploy. |
 | `dao`, `guardian` | Existing DAO execution contract. This route uses the DAO for both roles. |
 | `honey`, `wrappedNative`, `rng` | Existing token contracts and DAO-owned randomness provider with `owner()`, `consumer()` and `changeConsumer(address)`. |
 | `core` | Initial Keeper counts, Classic kit ID (1), fee rate and its decimal precision, staking and drawing times in seconds, stake caps in Honey base units and the sortition tree branching factor. Keeper counts must survive fee conversion exactly. |
@@ -40,8 +40,7 @@ outside the repository. The example addresses and amounts are for local fixtures
 
 Run the script first as a simulation, then add `--broadcast` only on the approved
 deployment. Give Foundry read-only permission for the private JSON path in the profile's
-`fs_permissions` list. Use the
-signer's keystore account or hardware signer.
+`fs_permissions` list. Use the signer's keystore account or hardware signer.
 
 ```sh
 forge script script/DeployDisputes.s.sol:DeployDisputes --rpc-url "$RPC_URL" \
@@ -49,49 +48,45 @@ forge script script/DeployDisputes.s.sol:DeployDisputes --rpc-url "$RPC_URL" \
 # For a hardware signer, replace --account "$KEYSTORE_ACCOUNT" with --ledger.
 ```
 
-Set `DISPUTES_CONFIG` to the approved JSON path. The deployer installs the core,
-sortition and Classic kit behind three proxies. Their constructors initialize them,
-and the implementation constructors lock initializers. The script predicts the
-core proxy address from three consecutive deployer nonces to wire the circular
-dependencies. Use a fresh dedicated signer with nonce zero and no concurrent transactions.
-A deployment has 40 signer transactions with the DAO-managed registry, or 45
-with the optimistic registry enabled. If the broadcast stops partway, inspect
-the receipts and nonces before deciding how to proceed.
+Set `DISPUTES_CONFIG` to the approved JSON path. Any funded account may deploy;
+there is no fresh nonce-zero deployer requirement. Avoid concurrent transactions
+from the deployer during the three consecutive proxy creations so the predicted
+core proxy address matches. The deployer installs the core, sortition and Classic
+kit behind three UUPS proxies whose constructors initialize them directly under
+DAO ownership, while the implementation constructors lock initializers. Every
+other owned contract (`RatesConverter`, `StakeRegistry`, `IdentityRegistry`,
+`OptimisticExecutor`, `KlerosOptimisticArbitratorAdapter`, `ContentChallengeManager`)
+receives the DAO as its owner at construction. The deployer and every other EOA
+hold no owner, admin, guardian, upgrade or initializer power at any point.
 
-The core starts with staking paused and an empty, enabled arbitrable allowlist.
-The script installs identity weighting, then wires the token, fee converter,
-eligibility, adapters and allowlists. The identity registry has the DAO as its
-initial owner because it requires no privileged deployment wiring. The deployer
-nominates the DAO for the other eight owned components.
+The core starts with staking paused, an empty enabled arbitrable allowlist, and
+no staking token configured. `RatesConverter` initializes the Honey fee rate in
+its constructor. The script deploys the readiness guard as its final transaction.
+Save the completed broadcast file and printed 19-address JSON object in the
+deployment record. The [cutover procedure](../script/cutover/README.md#build-and-review)
+verifies on-chain state with `CheckDisputes` before each vote submission and execution.
 
-The script also deploys the read-only Keeper readiness guard as its final
-transaction. Save the independent dry-run manifest and the completed broadcast
-file. The [cutover procedure](../script/cutover/README.md#build-and-review)
-requires its history attestation and checker on real state before each vote
-submission and execution.
-
-1. Review every transaction and receipt from the deployer address between
-   deployment and DAO acceptance. Confirm the exact deployment nonce and
-   reconcile each target and call with the Forge broadcast. Resolve any
-   discrepancy before the DAO vote.
-2. Simulate the handover vote on a local fork while the Agreement still points
-   to its incumbent arbitrator. Call `acceptOwnership()` on the core, sortition,
-   Classic kit, rates converter, StakeRegistry, optimistic executor, optimistic
-   adapter and content manager. Set the randomness provider's consumer to the
-   sortition proxy and enroll the approved initial Keepers. Leave staking
-   paused and run the pre-cutover checker on the simulation.
-3. Execute the approved handover and retire the deployer key from operational
-   use once the DAO has accepted every nomination. Run the attestation and
-   checker on real state with staking still paused before submitting the
-   enable-staking vote.
-4. The DAO calls `unpause()` on the core in a separate vote. Verify that enough
-   eligible Keepers have staked and can draw, vote and participate in appeals
-   before redirecting Agreement traffic.
-5. Put the readiness guard immediately before
-   `changeSetting(adapter, false, title, content)` in the Agreement switch vote.
-   Members re-sign the Agreement after the setting changes. Existing actions
-   keep their previous setting. Keep their prior arbitrator available for open cases,
-   collateral returns and withdrawals. Run the post-cutover checker.
+1. Run `CheckDisputes` in `pre-setup` mode on live state and verify deployed
+   sources on Sourcify. Confirm DAO ownership with zero pending owner, expected
+   proxy implementation and zero admin/beacon slots, disabled implementation
+   initializers, matching configuration and no deployer or EOA roles.
+2. Execute vote 1 (`setup`) while staking stays paused. The DAO installs
+   sortition weighting, sets Human Disputes eligibility, creates Automation
+   Disputes, sets Honey as the staking and accepted fee token, allowlists the
+   optimistic and Agreement adapters, creates the executor agreement, wires the
+   intent adapter, StakeRegistry and optimistic dispute requesters, sets the
+   randomness consumer to sortition, and enrolls the approved initial Keepers.
+   Run `CheckDisputes` in `pre-cutover` mode on real state before vote 2.
+3. The DAO calls `unpause()` on the core in a separate vote (`enable-staking`).
+   Verify that enough eligible Keepers have staked and can draw, vote and
+   participate in appeals before redirecting Agreement traffic. Run
+   `CheckDisputes` in `before-agreement-switch` mode.
+4. Put the readiness guard immediately before
+   `changeSetting(adapter, false, title, content)` in the Agreement switch vote
+   (`switch-agreement`). Members re-sign the Agreement after the setting changes.
+   Existing actions keep their previous setting. Keep their prior arbitrator
+   available for open cases, collateral returns and withdrawals. Run
+   `CheckDisputes` in `post-cutover` mode.
 
 ### Pay for disputes
 
@@ -123,42 +118,41 @@ two escrow sides. Agreement funds each dispute through its own bridge.
 ### Read-only check
 
 Save the 19-address JSON object printed by the deployer in the private deployment
-record. Set `DISPUTES_ADDRESSES` to a private JSON object with the 19 address fields
-printed by the deployer. Compare the addresses with the receipts and allow
-Foundry read access to this file and the config. Run without a signer.
+record. Set `DISPUTES_ADDRESSES` to that JSON file and allow Foundry read access
+to this file and the config. Run without a signer.
 
 ```sh
-DISPUTES_CHECK_MODE=pre-handover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
-DISPUTES_CHECK_MODE=before-agreement-switch forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
+DISPUTES_CHECK_MODE=pre-setup forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 DISPUTES_CHECK_MODE=pre-cutover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
+DISPUTES_CHECK_MODE=before-agreement-switch forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 DISPUTES_CHECK_MODE=post-cutover forge script script/CheckDisputes.s.sol:CheckDisputes --rpc-url "$RPC_URL"
 ```
 
-Save the checker tables with the deployment record. The pre-handover check
-expects the deployer to own the staged contracts with the DAO nominated and
-the randomness consumer unset. The pre-cutover check
-expects paused staking, fully backed ledger deposits, an empty delayed stake
-queue, no stake and the incumbent Agreement setting. Members can schedule
-executor actions and open content challenges during this stage.
-The before-Agreement-switch check expects DAO ownership, active staking with
-frozen weighting and the incumbent setting. The post-cutover check expects
-enabled staking, a frozen weighting strategy and the new Agreement setting. It allows stake and application activity. All modes
-verify the deployment nonce, Core and Classic kit allowances to stack
-addresses, proxy implementation slots and initializer versions, ownership
-and guardian, randomness, fees and exact allowlists. The round-zero
-optimistic fee has to fit within each relevant configured bond and the
-content side target. Recheck fees against bonds before changing the rate,
-Keeper count or policy.
+Save the checker tables with the deployment record. The `pre-setup` check
+expects DAO ownership with zero pending owner on every owned contract, paused
+staking, zero allowlists and deferred setup wiring before vote 1. The
+`pre-cutover` check expects configured policies, allowlists and adapters,
+paused staking, fully backed ledger deposits, an empty delayed stake queue, no
+stake and the incumbent Agreement setting. Members can schedule executor actions
+and open content challenges during this stage. The `before-agreement-switch`
+check expects DAO ownership, active staking with frozen weighting and the
+incumbent setting. The `post-cutover` check expects enabled staking, a frozen
+weighting strategy and the new Agreement setting. It allows stake and
+application activity. All modes verify DAO ownership with zero pending owner,
+proxy implementation, admin and beacon slots, disabled implementation
+initializers, guardian, randomness, fees, readiness guard bytecode, Core and
+Classic kit allowances to stack addresses, and that no deployer or other EOA
+holds any protocol role. The round-zero optimistic fee has to fit within each
+relevant configured bond and the content side target. Recheck fees against bonds
+before changing the rate, Keeper count or policy.
 
-Verify initialization occurred in each proxy's creation transaction from
-the receipts and compare the deployed source on Sourcify. The checker
-reports observable state at the queried block. Run the separate history
-attestation against the same block and review governance permissions.
+Compare the deployed source on Sourcify and optionally cross-check state reads
+against a second independent public RPC.
 
-`npm run test:anvil` rehearses the deploy and check functions on a loopback
-Anvil node. Separately rehearse the real token/controller, staking, appeals and
-the ruling and funding outcomes in the approved environment. Include the
-dispute policies and [ruling order](dispute-rulings.md) in the vote.
+`npm run test:anvil` rehearses the deploy, deployer-revert checks and state
+checks on a loopback Anvil node. Separately rehearse the real token/controller,
+staking, appeals and the ruling and funding outcomes in the approved environment.
+Include the dispute policies and [ruling order](dispute-rulings.md) in the vote.
 
 ### Known limitations and trust assumptions
 
@@ -171,7 +165,6 @@ dispute policies and [ruling order](dispute-rulings.md) in the vote.
 - The fork rehearsal exercises refusal and bond resolution with ruling zero.
   It leaves decisive Agreement rulings and legacy payouts to their separate
   operating procedures.
-
 - An unresolved dispute can leave collateral and fees locked indefinitely
   when Keepers or randomness are unavailable, or arbitration is paused.
   The actual Keeper set must be staked and ready before changing the Agreement
@@ -192,11 +185,9 @@ dispute policies and [ruling order](dispute-rulings.md) in the vote.
   the challenger's bond. Repeated challenges can stop an action or delay a
   member's exit. A zero-bond executor agreement cannot execute with a positive
   quote.
-- Deployment attestation depends on the reviewer running the simulation and
-  scanner from reviewed source, and on complete receipts and logs from the RPC.
-  The digest detects changes to the report fields. The reviewer cross-checks
-  with a second independent public RPC. State checks complement logs for
-  changes that emit no event.
+- State verification relies on RPC reads and source publication on Sourcify.
+  Reviewers can cross-check `CheckDisputes` against a second independent public
+  RPC.
 - The DAO controls Core, sortition and the kit upgrades, pause powers,
   arbitrary Core and kit owner calls, fee rates, Disputes parameters and
   allowlists. It can rotate StakeRegistry managers and adapter permissions

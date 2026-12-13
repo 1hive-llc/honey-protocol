@@ -129,35 +129,23 @@ contract GnosisDisputesCutoverRehearsal is Test {
         console2.log("PASS loaded stack deployed on loopback Anvil");
         BuildDisputesCutover builder = new BuildDisputesCutover();
         CheckDisputes checker = new CheckDisputes();
-        checker.check(configPath, d, CheckDisputes.Mode.PreHandover);
+        checker.check(configPath, d, CheckDisputes.Mode.PreSetup);
         DisputesReadiness.Policy memory policy;
         policy.keepers = new address[](1);
         policy.keepers[0] = keeper;
         policy.minimumKeepers = 1;
         policy.minimumStake = config.human.minStake;
 
-        BuildDisputesCutover.Attestation memory record = abi.decode(
-            vm.parseJson(vm.readFile(vm.envString("CUTOVER_ATTESTATION"))), (BuildDisputesCutover.Attestation)
-        );
-        BuildDisputesCutover.Phase phase = BuildDisputesCutover.Phase.Handover;
-        record.passed = false;
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                BuildDisputesCutover.CutoverCheckFailed.selector, "Missing or mismatched deployment attestation"
-            )
-        );
-        builder.build(config, d, legacy, phase, policy, record);
-        record.passed = true;
-        (bytes memory handover, BuildDisputesCutover.Action[] memory actions) =
-            builder.build(config, d, legacy, phase, policy, record);
-        assertEq(actions.length, 10);
-        uint256 priorAction = _executeCutoverVote(handover);
-        console2.log("Fork-only handover EVMScript bytes");
-        console2.logBytes(handover);
+        (bytes memory setupScript, BuildDisputesCutover.Action[] memory actions) =
+            builder.build(config, d, legacy, BuildDisputesCutover.Phase.Setup, policy);
+        assertEq(actions.length, 15);
+        uint256 priorAction = _executeCutoverVote(setupScript);
+        console2.log("Fork-only setup EVMScript bytes");
+        console2.logBytes(setupScript);
         assertTrue(IdentityRegistry(d.identityRegistry).isVerified(keeper));
         checker.check(configPath, d, CheckDisputes.Mode.PreCutover);
         (bytes memory enableStaking,) =
-            builder.build(config, d, legacy, BuildDisputesCutover.Phase.EnableStaking, policy, record);
+            builder.build(config, d, legacy, BuildDisputesCutover.Phase.EnableStaking, policy);
         _executeCutoverVote(enableStaking);
         console2.log("Fork-only enable-staking EVMScript bytes");
         console2.logBytes(enableStaking);
@@ -166,7 +154,7 @@ contract GnosisDisputesCutoverRehearsal is Test {
         console2.log("PASS real Honey transfer and verified Keeper stake before the Agreement switch");
 
         (bytes memory cutover, BuildDisputesCutover.Action[] memory switchActions) =
-            builder.build(config, d, legacy, BuildDisputesCutover.Phase.SwitchAgreement, policy, record);
+            builder.build(config, d, legacy, BuildDisputesCutover.Phase.SwitchAgreement, policy);
         assertEq(switchActions.length, 2);
         assertEq(switchActions[0].target, d.readinessGuard);
         uint256 snapshot = vm.snapshotState();

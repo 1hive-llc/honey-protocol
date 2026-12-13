@@ -3,12 +3,20 @@ pragma solidity ^0.8.28;
 
 import {console2} from "forge-std/console2.sol";
 import {DisputesConfig, IDisputesAgreementSettings, IDisputesRandomnessGovernance} from "../DisputesConfig.sol";
-import {KlerosCore} from "../../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
+import {IERC20 as CoreToken, KlerosCore} from "../../vendor/kleros-v2/contracts/src/arbitration/KlerosCore.sol";
+import {ICourtEligibility} from "../../vendor/kleros-v2/contracts/src/arbitration/interfaces/ICourtEligibility.sol";
 import {SortitionModule} from "../../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
-import {KlerosAgreementAdapter} from "../../src/optimistic/KlerosAgreementAdapter.sol";
-
-import {DisputesReadiness} from "./DisputesReadiness.sol";
+import {HoneyStakeWeightStrategy} from "../../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
+import {ContentChallengeManager} from "../../src/content/ContentChallengeManager.sol";
 import {IdentityRegistry} from "../../src/identity/IdentityRegistry.sol";
+import {IOptimisticArbitrator} from "../../src/optimistic/IOptimisticArbitrator.sol";
+import {KlerosAgreementAdapter} from "../../src/optimistic/KlerosAgreementAdapter.sol";
+import {KlerosOptimisticArbitratorAdapter} from "../../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
+import {OptimisticExecutor} from "../../src/optimistic/OptimisticExecutor.sol";
+import {StakeContext} from "../../src/staking/StakeContext.sol";
+import {StakeRegistry} from "../../src/staking/StakeRegistry.sol";
+import {IERC20} from "../../src/token/IERC20.sol";
+import {DisputesReadiness} from "./DisputesReadiness.sol";
 
 interface ICutoverKernel {
     function acl() external view returns (address);
@@ -33,7 +41,6 @@ interface ICutoverAgreement {
 interface ICutoverOwned {
     function owner() external view returns (address);
     function pendingOwner() external view returns (address);
-    function acceptOwnership() external;
 }
 
 contract BuildDisputesCutover is DisputesConfig {
@@ -51,17 +58,9 @@ contract BuildDisputesCutover is DisputesConfig {
     }
 
     enum Phase {
-        Handover,
+        Setup,
         EnableStaking,
         SwitchAgreement
-    }
-
-    struct Attestation {
-        bytes32 blockHash;
-        uint256 blockNumber;
-        bytes32 context;
-        bytes32 outputHash;
-        bool passed;
     }
 
     bytes32 private constant CHANGE_AGREEMENT = keccak256("CHANGE_AGREEMENT_ROLE");
@@ -69,7 +68,7 @@ contract BuildDisputesCutover is DisputesConfig {
 
     error CutoverCheckFailed(string check);
 
-    function run() external returns (bytes memory script) {
+    function run() external view returns (bytes memory script) {
         Config memory config = readConfig(vm.envString("DISPUTES_CONFIG"));
         Deployment memory deployment =
             abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (Deployment));
@@ -80,16 +79,14 @@ contract BuildDisputesCutover is DisputesConfig {
             vm.parseJsonUint(readiness, ".minimumKeepers"),
             vm.parseJsonUint(readiness, ".minimumStake")
         );
-        Attestation memory attestation =
-            abi.decode(vm.parseJson(vm.readFile(vm.envString("CUTOVER_ATTESTATION"))), (Attestation));
         Action[] memory actions;
         bytes32 phase = keccak256(bytes(vm.envString("CUTOVER_PHASE")));
-        if (phase == keccak256("handover")) {
-            (script, actions) = build(config, deployment, legacy, Phase.Handover, policy, attestation);
+        if (phase == keccak256("setup")) {
+            (script, actions) = build(config, deployment, legacy, Phase.Setup, policy);
         } else if (phase == keccak256("enable-staking")) {
-            (script, actions) = build(config, deployment, legacy, Phase.EnableStaking, policy, attestation);
+            (script, actions) = build(config, deployment, legacy, Phase.EnableStaking, policy);
         } else if (phase == keccak256("switch-agreement")) {
-            (script, actions) = build(config, deployment, legacy, Phase.SwitchAgreement, policy, attestation);
+            (script, actions) = build(config, deployment, legacy, Phase.SwitchAgreement, policy);
         } else {
             revert CutoverCheckFailed("Choose a cutover phase");
         }
@@ -108,40 +105,13 @@ contract BuildDisputesCutover is DisputesConfig {
         Deployment memory d,
         Legacy memory legacy,
         Phase phase,
-        DisputesReadiness.Policy memory policy,
-        Attestation memory attestation
-    ) public returns (bytes memory script, Action[] memory actions) {
-        _checkAttestation(config, d, policy, attestation);
+        DisputesReadiness.Policy memory policy
+    ) public view returns (bytes memory script, Action[] memory actions) {
+        _checkPolicy(d, policy);
         _checkLegacy(config, legacy);
         _checkNew(config, d, phase);
-        if (_nominating(phase)) {
-            if (config.identity.useOptimisticIdentityRegistry) {
-                revert CutoverCheckFailed("Initial Keeper enrollment requires the DAO-managed identity registry");
-            }
-            actions = new Action[](9 + policy.keepers.length);
-            actions[0] = _accept(d.core, config, "Accept ownership of Disputes core");
-            actions[1] = _accept(d.sortition, config, "Accept ownership of sortition");
-            actions[2] = _accept(d.disputeKit, config, "Accept ownership of Classic dispute kit");
-            actions[3] = _accept(d.ratesConverter, config, "Accept ownership of fee converter");
-            actions[4] = _accept(d.stakeRegistry, config, "Accept ownership of StakeRegistry");
-            actions[5] = _accept(d.executor, config, "Accept ownership of optimistic executor");
-            actions[6] = _accept(d.optimisticAdapter, config, "Accept ownership of optimistic arbitrator adapter");
-            actions[7] = _accept(d.contentManager, config, "Accept ownership of content challenge manager");
-            actions[8] = Action(
-                config.rng,
-                abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)),
-                "Connect the randomness provider to sortition"
-            );
-            for (uint256 i; i < policy.keepers.length; ++i) {
-                address keeper = policy.keepers[i];
-                address[] memory accounts = new address[](1);
-                accounts[0] = keeper;
-                actions[9 + i] = Action(
-                    d.identityRegistry,
-                    abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)),
-                    string.concat("Enroll Keeper ", vm.toString(keeper))
-                );
-            }
+        if (phase == Phase.Setup) {
+            actions = _setupActions(config, d, policy);
         } else if (phase == Phase.EnableStaking) {
             for (uint256 i; i < policy.keepers.length; ++i) {
                 if (!IdentityRegistry(d.identityRegistry).isVerified(policy.keepers[i])) {
@@ -149,7 +119,7 @@ contract BuildDisputesCutover is DisputesConfig {
                 }
             }
             actions = new Action[](1);
-            actions[0] = _enableStaking(d.core);
+            actions[0] = Action(d.core, abi.encodeCall(KlerosCore.unpause, ()), "Enable staking in Disputes");
         } else {
             (, address cashier,,) =
                 IDisputesAgreementSettings(config.agreement.app).getSetting(config.agreement.previousSettingId);
@@ -181,53 +151,142 @@ contract BuildDisputesCutover is DisputesConfig {
         }
     }
 
-    function _nominating(Phase phase) private pure returns (bool) {
-        return phase == Phase.Handover;
-    }
-
-    function _enableStaking(address core) private pure returns (Action memory) {
-        return Action(core, abi.encodeCall(KlerosCore.unpause, ()), "Enable staking in Disputes");
-    }
-
-    function attestationContext(Config memory c, Deployment memory d, DisputesReadiness.Policy memory policy)
-        public
+    function _setupActions(Config memory config, Deployment memory d, DisputesReadiness.Policy memory policy)
+        private
         pure
-        returns (bytes32)
+        returns (Action[] memory actions)
     {
-        return keccak256(abi.encode(c.chainId, c.deployer, c.dao, c.honey, c.rng, c.agreement.app, d, policy));
+        if (config.identity.useOptimisticIdentityRegistry) {
+            revert CutoverCheckFailed("Initial Keeper enrollment requires the DAO-managed identity registry");
+        }
+        actions = new Action[](14 + policy.keepers.length);
+        actions[0] = Action(
+            d.sortition,
+            abi.encodeCall(SortitionModule.changeStakeWeightStrategy, (HoneyStakeWeightStrategy(d.weighting))),
+            "Install the identity stake weighting strategy in sortition"
+        );
+        DisputesPolicy memory human = config.human;
+        actions[1] = Action(
+            d.core,
+            abi.encodeCall(
+                KlerosCore.changeCourtParameters,
+                (
+                    HUMAN,
+                    human.hiddenVotes,
+                    human.minStake,
+                    human.alpha,
+                    human.feePerKeeper,
+                    human.keepersForAppealJump,
+                    _periods(human),
+                    ICourtEligibility(d.eligibility)
+                )
+            ),
+            "Set eligibility and parameters for Human Disputes"
+        );
+        DisputesPolicy memory automation = config.automation;
+        uint256[] memory kits = new uint256[](1);
+        kits[0] = config.core.classicKit;
+        actions[2] = Action(
+            d.core,
+            abi.encodeCall(
+                KlerosCore.createCourt,
+                (
+                    HUMAN,
+                    automation.hiddenVotes,
+                    automation.minStake,
+                    automation.alpha,
+                    automation.feePerKeeper,
+                    automation.keepersForAppealJump,
+                    _periods(automation),
+                    abi.encode(config.core.treeBranching),
+                    kits,
+                    ICourtEligibility(d.eligibility)
+                )
+            ),
+            "Create Automation Disputes policy"
+        );
+        actions[3] = Action(
+            d.core,
+            abi.encodeCall(KlerosCore.changePinakion, (CoreToken(config.honey))),
+            "Set Honey as the Disputes staking token"
+        );
+        actions[4] = Action(
+            d.core,
+            abi.encodeCall(KlerosCore.changeAcceptedFeeTokens, (CoreToken(config.honey), true)),
+            "Accept Honey for Disputes fees"
+        );
+        actions[5] = Action(
+            d.core,
+            abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.optimisticAdapter, true)),
+            "Allow the optimistic arbitrator adapter in Disputes core"
+        );
+        actions[6] = Action(
+            d.core,
+            abi.encodeCall(KlerosCore.changeArbitrableWhitelist, (d.agreementAdapter, true)),
+            "Allow the Agreement adapter in Disputes core"
+        );
+        actions[7] = Action(
+            d.executor,
+            abi.encodeCall(
+                OptimisticExecutor.createAgreement,
+                (
+                    IERC20(config.honey),
+                    IOptimisticArbitrator(d.optimisticAdapter),
+                    config.executor.submitterBond,
+                    config.executor.challengerBond,
+                    config.executor.challengeDuration,
+                    config.executor.responseDuration,
+                    config.executor.executionWindow,
+                    config.executor.metadataURI
+                )
+            ),
+            "Create the optimistic executor agreement"
+        );
+        actions[8] = Action(
+            d.contentManager,
+            abi.encodeCall(ContentChallengeManager.setIntentExecutor, (d.approveAndCallAdapter, true)),
+            "Allow the Honey approve-and-call adapter in ContentChallengeManager"
+        );
+        actions[9] = Action(
+            d.stakeRegistry,
+            abi.encodeCall(StakeRegistry.setDepositor, (d.approveAndCallAdapter, true)),
+            "Allow the Honey approve-and-call adapter as a StakeRegistry depositor"
+        );
+        actions[10] = Action(
+            d.stakeRegistry,
+            abi.encodeCall(StakeRegistry.setManager, (StakeContext.CONTENT_CHALLENGE, d.contentManager)),
+            "Authorize ContentChallengeManager on StakeRegistry"
+        );
+        actions[11] = Action(
+            d.optimisticAdapter,
+            abi.encodeCall(KlerosOptimisticArbitratorAdapter.setDisputeRequester, (d.contentManager, true)),
+            "Authorize ContentChallengeManager on the optimistic arbitrator adapter"
+        );
+        actions[12] = Action(
+            d.optimisticAdapter,
+            abi.encodeCall(KlerosOptimisticArbitratorAdapter.setDisputeRequester, (d.executor, true)),
+            "Authorize OptimisticExecutor on the optimistic arbitrator adapter"
+        );
+        actions[13] = Action(
+            config.rng,
+            abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)),
+            "Connect the randomness provider to sortition"
+        );
+        for (uint256 i; i < policy.keepers.length; ++i) {
+            address keeper = policy.keepers[i];
+            address[] memory accounts = new address[](1);
+            accounts[0] = keeper;
+            actions[14 + i] = Action(
+                d.identityRegistry,
+                abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)),
+                string.concat("Enroll Keeper ", vm.toString(keeper))
+            );
+        }
     }
 
-    function _checkAttestation(
-        Config memory c,
-        Deployment memory d,
-        DisputesReadiness.Policy memory policy,
-        Attestation memory attestation
-    ) private {
-        uint256 pinnedBlock = vm.getBlockNumber();
-        if (attestation.blockNumber != pinnedBlock) {
-            revert CutoverCheckFailed("Attestation must cover the pinned build block");
-        }
-        if (
-            !attestation.passed || attestation.context != attestationContext(c, d, policy)
-                || attestation.outputHash
-                    != keccak256(
-                        abi.encode(
-                            attestation.blockHash, attestation.blockNumber, attestation.context, attestation.passed
-                        )
-                    ) || attestation.blockHash == bytes32(0)
-                || vm.getNonce(c.deployer) != expectedDeployNonce(c.identity.useOptimisticIdentityRegistry)
-                || d.readinessGuard.codehash != keccak256(type(DisputesReadiness).runtimeCode)
-        ) {
-            revert CutoverCheckFailed("Missing or mismatched deployment attestation");
-        }
-        // Foundry encodes RPC objects as ABI values. Compare the complete block
-        // returned by the pinned height with the same block looked up by hash.
-        bytes memory atHeight =
-            vm.rpc("eth_getBlockByNumber", string.concat('["', _rpcQuantity(pinnedBlock), '",false]'));
-        bytes memory atHash =
-            vm.rpc("eth_getBlockByHash", string.concat('["', vm.toString(attestation.blockHash), '",false]'));
-        if (atHeight.length == 0 || keccak256(atHeight) != keccak256(atHash)) {
-            revert CutoverCheckFailed("Attestation block hash differs from the pinned block");
+    function _checkPolicy(Deployment memory d, DisputesReadiness.Policy memory policy) private view {
+        if (d.readinessGuard.codehash != keccak256(type(DisputesReadiness).runtimeCode)) {
+            revert CutoverCheckFailed("Readiness guard bytecode mismatch");
         }
         if (policy.minimumKeepers == 0 || policy.minimumKeepers > policy.keepers.length || policy.minimumStake == 0) {
             revert CutoverCheckFailed("Incomplete readiness policy");
@@ -238,32 +297,6 @@ contract BuildDisputesCutover is DisputesConfig {
                 if (policy.keepers[i] == policy.keepers[j]) revert CutoverCheckFailed("Duplicate Keeper address");
             }
         }
-    }
-
-    // JSON-RPC quantities use hexadecimal digits without leading zeros.
-    function _rpcQuantity(uint256 value) private pure returns (string memory) {
-        bytes memory encoded = bytes(vm.toString(bytes32(value)));
-        uint256 start = 2;
-        while (start + 1 < encoded.length && encoded[start] == "0") ++start;
-        bytes memory result = new bytes(encoded.length - start + 2);
-        result[0] = "0";
-        result[1] = "x";
-        for (uint256 i = start; i < encoded.length; ++i) {
-            result[i - start + 2] = encoded[i];
-        }
-        return string(result);
-    }
-
-    function _accept(address target, Config memory config, string memory description)
-        private
-        view
-        returns (Action memory)
-    {
-        ICutoverOwned owned = ICutoverOwned(target);
-        if (owned.owner() != config.deployer || owned.pendingOwner() != config.dao) {
-            revert CutoverCheckFailed(description);
-        }
-        return Action(target, abi.encodeCall(ICutoverOwned.acceptOwnership, ()), description);
     }
 
     function _checkLegacy(Config memory c, Legacy memory legacy) private view {
@@ -302,45 +335,61 @@ contract BuildDisputesCutover is DisputesConfig {
     }
 
     function _checkNew(Config memory c, Deployment memory d, Phase phase) private view {
+        address[9] memory owned = [
+            d.core,
+            d.sortition,
+            d.disputeKit,
+            d.ratesConverter,
+            d.stakeRegistry,
+            d.identityRegistry,
+            d.executor,
+            d.optimisticAdapter,
+            d.contentManager
+        ];
+        for (uint256 i; i < owned.length; ++i) {
+            if (ICutoverOwned(owned[i]).owner() != c.dao || ICutoverOwned(owned[i]).pendingOwner() != address(0)) {
+                revert CutoverCheckFailed("DAO ownership from creation");
+            }
+        }
+
         KlerosCore core = KlerosCore(payable(d.core));
         SortitionModule sortition = SortitionModule(d.sortition);
         KlerosAgreementAdapter adapter = KlerosAgreementAdapter(d.agreementAdapter);
+        IDisputesRandomnessGovernance rng = IDisputesRandomnessGovernance(c.rng);
+
         if (
             core.paused() == (phase == Phase.SwitchAgreement) || core.arbitrationPaused() || core.guardian() != c.dao
-                || address(core.pinakion()) != c.honey || address(core.sortitionModule()) != d.sortition
-                || address(sortition.core()) != d.core || address(sortition.stakeWeightStrategy()) != d.weighting
-                || (phase == Phase.SwitchAgreement
-                        ? !sortition.stakingStarted() || sortition.totalStaked() == 0
-                        : sortition.stakingStarted() || sortition.totalStaked() != 0)
-        ) revert CutoverCheckFailed("Staged core and weighting");
+                || address(core.sortitionModule()) != d.sortition || address(sortition.core()) != d.core
+                || address(sortition.rng()) != c.rng || rng.owner() != c.dao
+        ) revert CutoverCheckFailed("Staged core and randomness ownership");
+
         if (
-            !core.arbitrableWhitelistEnabled() || core.arbitrableWhitelistCount() != 2
-                || !core.arbitrableWhitelist(d.agreementAdapter) || !core.arbitrableWhitelist(d.optimisticAdapter)
-                || adapter.agreement() != c.agreement.app || address(adapter.core()) != d.core
-                || address(adapter.honey()) != c.honey
+            !core.arbitrableWhitelistEnabled() || adapter.agreement() != c.agreement.app
+                || address(adapter.core()) != d.core || address(adapter.honey()) != c.honey
                 || keccak256(adapter.extraData()) != keccak256(_agreementExtraData(c))
         ) revert CutoverCheckFailed("Agreement adapter bindings");
-        IDisputesRandomnessGovernance rng = IDisputesRandomnessGovernance(c.rng);
-        address expectedConsumer = _nominating(phase) ? address(0) : d.sortition;
-        if (address(sortition.rng()) != c.rng || rng.owner() != c.dao || rng.consumer() != expectedConsumer) {
-            revert CutoverCheckFailed("DAO-owned randomness provider and expected consumer");
-        }
-        if (!_nominating(phase)) {
-            address[8] memory owned = [
-                d.core,
-                d.sortition,
-                d.disputeKit,
-                d.ratesConverter,
-                d.stakeRegistry,
-                d.executor,
-                d.optimisticAdapter,
-                d.contentManager
-            ];
-            for (uint256 i; i < owned.length; ++i) {
-                if (ICutoverOwned(owned[i]).owner() != c.dao || ICutoverOwned(owned[i]).pendingOwner() != address(0)) {
-                    revert CutoverCheckFailed("Completed DAO handover");
-                }
-            }
+
+        if (phase == Phase.Setup) {
+            StakeRegistry ledger = StakeRegistry(d.stakeRegistry);
+            if (
+                address(core.pinakion()) != address(0) || core.arbitrableWhitelistCount() != 0
+                    || address(sortition.stakeWeightStrategy()) != address(0) || sortition.stakingStarted()
+                    || sortition.totalStaked() != 0 || rng.consumer() != address(0) || ledger.depositsStarted()
+                    || ledger.managerContextCount() != 0 || ledger.depositorCount() != 0
+                    || ledger.pendingManagerCount() != 0
+                    || OptimisticExecutor(payable(d.executor)).nextAgreementId() != 1
+                    || KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).disputeRequesterCount() != 0
+                    || ContentChallengeManager(d.contentManager).intentExecutorCount() != 0
+            ) revert CutoverCheckFailed("Fresh unconfigured deployment");
+        } else {
+            if (
+                address(core.pinakion()) != c.honey || core.arbitrableWhitelistCount() != 2
+                    || !core.arbitrableWhitelist(d.agreementAdapter) || !core.arbitrableWhitelist(d.optimisticAdapter)
+                    || address(sortition.stakeWeightStrategy()) != d.weighting || rng.consumer() != d.sortition
+                    || (phase == Phase.SwitchAgreement
+                            ? !sortition.stakingStarted() || sortition.totalStaked() == 0
+                            : sortition.stakingStarted() || sortition.totalStaked() != 0)
+            ) revert CutoverCheckFailed("Configured core and weighting");
         }
     }
 }

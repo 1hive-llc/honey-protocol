@@ -12,7 +12,6 @@ mkdir -p "$output" cache/disputes-local
 rehearsal_state="$(mktemp -d cache/disputes-local/rehearsal.XXXXXX)"
 export CUTOVER_REHEARSAL_CONFIG="$rehearsal_state/config.json"
 export DISPUTES_ADDRESSES="$rehearsal_state/addresses.json"
-export CUTOVER_ATTESTATION="$rehearsal_state/attestation.json"
 
 documented_address() {
   awk -F'|' -v label="$1" '{
@@ -54,21 +53,16 @@ for ((attempt = 0; attempt < 150; attempt++)); do
     rehearsal="$(node test/helpers/prepare-gnosis-disputes.mjs "http://$endpoint" "$rehearsal_state")"
     read -r CUTOVER_KEEPER rehearsal_block <<< "$rehearsal"
     export CUTOVER_KEEPER
-    cp "$CUTOVER_ATTESTATION" "$output/attestation.json"
     forge test --match-path test/GnosisDisputesCutoverRehearsal.t.sol \
       --fork-url "http://$endpoint" --fork-block-number "$rehearsal_block" --no-storage-caching -vvv \
       2>&1 | tee "$output/forge-three-phase.log"
-    for phase in handover enable-staking switch; do
+    for phase in setup enable-staking switch; do
       awk -v marker="  Fork-only $phase EVMScript bytes" '$0 == marker { getline; print $1; exit }' \
         "$output/forge-three-phase.log" > "$output/cutover-fork-$phase.hex"
       if [[ ! -s "$output/cutover-fork-$phase.hex" ]]; then
         echo "Forge did not log the fork-only $phase payload" >&2
         exit 1
       fi
-    done
-    exit 1
-        fi
-      done
     done
     exit
   fi

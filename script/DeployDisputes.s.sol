@@ -6,7 +6,6 @@ import {IERC20 as CoreToken, IERC721, KlerosCore} from "../vendor/kleros-v2/cont
 import {RatesConverter} from "../vendor/kleros-v2/contracts/src/arbitration/RatesConverter.sol";
 import {SortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/SortitionModule.sol";
 import {DisputeKitClassic} from "../vendor/kleros-v2/contracts/src/arbitration/dispute-kits/DisputeKitClassic.sol";
-import {ICourtEligibility} from "../vendor/kleros-v2/contracts/src/arbitration/interfaces/ICourtEligibility.sol";
 import {IDisputeKit} from "../vendor/kleros-v2/contracts/src/arbitration/interfaces/IDisputeKit.sol";
 import {ISortitionModule} from "../vendor/kleros-v2/contracts/src/arbitration/interfaces/ISortitionModule.sol";
 import {HoneyStakeWeightStrategy} from "../vendor/kleros-v2/contracts/src/honey/HoneyStakeWeightStrategy.sol";
@@ -29,7 +28,6 @@ import {
 } from "../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
 import {OptimisticExecutor} from "../src/optimistic/OptimisticExecutor.sol";
 import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdapter.sol";
-import {StakeContext} from "../src/staking/StakeContext.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {IERC20} from "../src/token/IERC20.sol";
 import {DisputesReadiness} from "./cutover/DisputesReadiness.sol";
@@ -42,17 +40,11 @@ contract DeployDisputes is DisputesConfig {
 
     function deploy(string memory path) public returns (Deployment memory deployment) {
         Config memory config = readConfig(path);
-        if (vm.getNonce(config.deployer) != 0) revert InvalidConfig("deployer nonce must start at zero");
         vm.startBroadcast(config.deployer);
         _deployCore(config, deployment);
         _deployProtocol(config, deployment);
-        _wireCore(config, deployment);
-        _proposeHandover(config.dao, deployment);
         deployment.readinessGuard = address(new DisputesReadiness());
         vm.stopBroadcast();
-        if (vm.getNonce(config.deployer) != expectedDeployNonce(config.identity.useOptimisticIdentityRegistry)) {
-            revert InvalidConfig("deployer nonce differs from transaction count");
-        }
         console2.log(serializeDeployment(deployment));
     }
 
@@ -60,9 +52,9 @@ contract DeployDisputes is DisputesConfig {
         d.coreImplementation = address(new KlerosCore());
         d.sortitionImplementation = address(new SortitionModule());
         d.disputeKitImplementation = address(new DisputeKitClassic());
-        d.ratesConverter = address(new RatesConverter());
-        RatesConverter(d.ratesConverter)
-            .changeCurrencyRates(CoreToken(config.honey), config.core.feeRate, config.core.feeRateDecimals);
+        d.ratesConverter = address(
+            new RatesConverter(config.dao, CoreToken(config.honey), config.core.feeRate, config.core.feeRateDecimals)
+        );
 
         // Exactly three consecutive CREATE transactions. The first two initializers
         // point at the third address, and the third creates its trees in the first.
@@ -74,7 +66,7 @@ contract DeployDisputes is DisputesConfig {
                 abi.encodeCall(
                     SortitionModule.initialize,
                     (
-                        config.deployer,
+                        config.dao,
                         predicted,
                         config.core.minStakingTime,
                         config.core.maxDrawingTime,
@@ -88,7 +80,7 @@ contract DeployDisputes is DisputesConfig {
         d.disputeKit = address(
             new DisputeKitClassicProxy(
                 d.disputeKitImplementation,
-                abi.encodeCall(DisputeKitClassic.initialize, (config.deployer, predicted, config.wrappedNative))
+                abi.encodeCall(DisputeKitClassic.initialize, (config.dao, predicted, config.wrappedNative))
             )
         );
         DisputesPolicy memory human = config.human;
@@ -98,7 +90,7 @@ contract DeployDisputes is DisputesConfig {
                 abi.encodeCall(
                     KlerosCore.initialize,
                     (
-                        payable(config.deployer),
+                        payable(config.dao),
                         config.guardian,
                         CoreToken(address(0)),
                         address(0),
@@ -120,7 +112,7 @@ contract DeployDisputes is DisputesConfig {
 
     function _deployProtocol(Config memory config, Deployment memory d) private {
         IERC20 honey = IERC20(config.honey);
-        StakeRegistry ledger = new StakeRegistry(honey, config.deployer);
+        StakeRegistry ledger = new StakeRegistry(honey, config.dao);
         d.stakeRegistry = address(ledger);
 
         KlerosOptimisticArbitratorAdapter arbitrator = new KlerosOptimisticArbitratorAdapter(
@@ -128,7 +120,7 @@ contract DeployDisputes is DisputesConfig {
             honey,
             _optimisticExtraData(config),
             config.executor.finalityDelay,
-            config.deployer
+            config.dao
         );
         d.optimisticAdapter = address(arbitrator);
         if (config.identity.useOptimisticIdentityRegistry) {
@@ -143,10 +135,6 @@ contract DeployDisputes is DisputesConfig {
                 config.identity.exitDelay
             );
             d.optimisticIdentityRegistry = address(optimisticIdentities);
-            ledger.setManager(StakeContext.IDENTITY_BOND, d.optimisticIdentityRegistry);
-            ledger.setManager(StakeContext.REGISTRY_CHALLENGE_BOND, d.optimisticIdentityRegistry);
-            ledger.setManager(StakeContext.REGISTRY_RESPONSE_BOND, d.optimisticIdentityRegistry);
-            arbitrator.setDisputeRequester(d.optimisticIdentityRegistry, true);
         }
         d.identityRegistry = address(new IdentityRegistry(config.dao));
         IIdentityRegistry selectedRegistry = IIdentityRegistry(
@@ -158,84 +146,21 @@ contract DeployDisputes is DisputesConfig {
         d.eligibility = address(new IdentityRegistryEligibility(selectedRegistry, delegation, HUMAN, AUTOMATION));
         d.weighting = address(new HoneyStakeWeightStrategy(HUMAN, AUTOMATION, d.eligibility));
 
-        OptimisticExecutor executor = new OptimisticExecutor(config.deployer);
-        d.executor = address(executor);
-        executor.createAgreement(
-            honey,
-            arbitrator,
-            config.executor.submitterBond,
-            config.executor.challengerBond,
-            config.executor.challengeDuration,
-            config.executor.responseDuration,
-            config.executor.executionWindow,
-            config.executor.metadataURI
-        );
+        d.executor = address(new OptimisticExecutor(config.dao));
         ContentChallengeManager content = new ContentChallengeManager(
             ledger,
             arbitrator,
             config.content.treasury,
             config.content.sideFundingTarget,
             config.content.responseDuration,
-            config.deployer
+            config.dao
         );
         d.contentManager = address(content);
         d.approveAndCallAdapter = address(new HoneyApproveAndCallAdapter(honey, ledger, content));
-        content.setIntentExecutor(d.approveAndCallAdapter, true);
-        ledger.setDepositor(d.approveAndCallAdapter, true);
-        ledger.setManager(StakeContext.CONTENT_CHALLENGE, d.contentManager);
-        arbitrator.setDisputeRequester(d.contentManager, true);
-        arbitrator.setDisputeRequester(d.executor, true);
-    }
-
-    function _wireCore(Config memory config, Deployment memory d) private {
-        KlerosCore core = KlerosCore(payable(d.core));
-        SortitionModule(d.sortition).changeStakeWeightStrategy(HoneyStakeWeightStrategy(d.weighting));
-        DisputesPolicy memory policy = config.human;
-        ICourtEligibility eligibility = ICourtEligibility(d.eligibility);
-        core.changeCourtParameters(
-            HUMAN,
-            policy.hiddenVotes,
-            policy.minStake,
-            policy.alpha,
-            policy.feePerKeeper,
-            policy.keepersForAppealJump,
-            _periods(policy),
-            eligibility
-        );
-        policy = config.automation;
-        uint256[] memory kits = new uint256[](1);
-        kits[0] = config.core.classicKit;
-        core.createCourt(
-            HUMAN,
-            policy.hiddenVotes,
-            policy.minStake,
-            policy.alpha,
-            policy.feePerKeeper,
-            policy.keepersForAppealJump,
-            _periods(policy),
-            abi.encode(config.core.treeBranching),
-            kits,
-            eligibility
-        );
-        core.changePinakion(CoreToken(config.honey));
-        core.changeAcceptedFeeTokens(CoreToken(config.honey), true);
         d.agreementAdapter = address(
             new KlerosAgreementAdapter(
-                IKlerosAgreementCore(d.core), IERC20(config.honey), config.agreement.app, _agreementExtraData(config)
+                IKlerosAgreementCore(d.core), honey, config.agreement.app, _agreementExtraData(config)
             )
         );
-        core.changeArbitrableWhitelist(d.optimisticAdapter, true);
-        core.changeArbitrableWhitelist(d.agreementAdapter, true);
-    }
-
-    function _proposeHandover(address dao, Deployment memory d) private {
-        KlerosCore(payable(d.core)).changeOwner(payable(dao));
-        SortitionModule(d.sortition).changeOwner(dao);
-        DisputeKitClassic(d.disputeKit).changeOwner(payable(dao));
-        RatesConverter(d.ratesConverter).changeOwner(dao);
-        StakeRegistry(d.stakeRegistry).transferOwnership(dao);
-        OptimisticExecutor(payable(d.executor)).transferOwnership(dao);
-        KlerosOptimisticArbitratorAdapter(d.optimisticAdapter).transferOwnership(dao);
-        ContentChallengeManager(d.contentManager).transferOwnership(dao);
     }
 }

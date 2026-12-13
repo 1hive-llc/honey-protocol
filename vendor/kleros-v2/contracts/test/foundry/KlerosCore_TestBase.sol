@@ -144,7 +144,7 @@ abstract contract KlerosCore_TestBase is Test {
         vm.prank(owner);
         rng.changeConsumer(address(sortitionModule));
         vm.prank(owner); // Use the owner to deploy converter, to avoid modifying permission tests.
-        ratesConverter = new RatesConverter();
+        ratesConverter = new RatesConverter(owner, IERC20(address(0)), 0, 0);
 
         core = KlerosCoreMock(address(proxyCore));
         core.initialize(

@@ -16,7 +16,7 @@ for ((attempt = 0; attempt < 100; attempt++)); do
   endpoint="$(sed -n 's/^Listening on \(127\.0\.0\.1:[0-9][0-9]*\)$/\1/p' "$anvil_log")"
   if [[ -n "$endpoint" ]]; then
     forge test --match-path 'test/Deploy*.t.sol' --fork-url "http://$endpoint" --no-storage-caching
-    DISPUTES_LOCAL_ANVIL="http://$endpoint" node --test test/disputes-attestation.test.mjs
+    DISPUTES_LOCAL_ANVIL="http://$endpoint" node --test test/disputes-state-check.test.mjs
     exit
   fi
   if ! kill -0 "$anvil_pid" 2>/dev/null; then

@@ -1,6 +1,32 @@
 {
   "abi": [
     {
+      "type": "constructor",
+      "inputs": [
+        {
+          "name": "_owner",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_rateInEth",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "_rateDecimals",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
       "type": "function",
       "name": "acceptOwnership",
       "inputs": [],

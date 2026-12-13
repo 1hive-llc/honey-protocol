@@ -163,13 +163,6 @@ abstract contract DisputesConfig is Script {
         if (!_feeWithinBonds(config, quote)) revert InvalidConfig("round-zero fee exceeds bond");
     }
 
-    // Fresh signer, one transaction per CREATE or state-changing setup call.
-    function expectedDeployNonce(bool optimisticIdentityEnabled) public pure returns (uint64) {
-        // Core deployment (8), protocol setup (15), core wiring (8), ownership nominations (8), and the readiness guard (1).
-        // Optional identity deployment adds its CREATE, three context assignments and one requester assignment.
-        return optimisticIdentityEnabled ? 45 : 40;
-    }
-
     function _feeWithinBonds(Config memory config, uint256 fee) internal pure returns (bool) {
         if (
             fee == 0 || fee > config.executor.submitterBond || fee > config.executor.challengerBond
