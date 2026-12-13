@@ -3,16 +3,17 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { actor, anvil, cast, expectedCreations, readJson, writeJson } from '../../test/helpers/disputes-anvil.mjs';
+import { rpcReader, verifyDeployment } from '../cutover/verify-deployment.mjs';
 import { prepareDisputes } from './prepare-disputes.mjs';
 
 const [endpoint, directory, output, voter, keeper] = process.argv.slice(2);
 const node = anvil(endpoint, directory);
-const operator = actor('Fresh test org rehearsal operator');
-const deployer = actor('Fresh test org rehearsal Disputes deployer');
+const operator = voter;
+const deployer = voter;
 const keepers = [voter, keeper];
-const actors = [operator, deployer, ...keepers].map((who) => who.toLowerCase());
+const actors = [...new Set([operator, deployer, ...keepers].map((who) => who.toLowerCase()))];
 assert(actors.every((who) => /^0x[0-9a-f]{40}$/.test(who) && BigInt(who) !== 0n));
-assert.equal(new Set(actors).size, actors.length);
+assert.equal(actors.length, 2, 'Use two distinct Keeper addresses');
 const zero = '0x' + '0'.repeat(40);
 const hex = (number) => '0x' + BigInt(number).toString(16);
 const bytes = (string) => '0x' + Buffer.from(string).toString('hex');
@@ -132,20 +133,40 @@ for (const entry of ordered) if (!entry.transaction.to) stack[names.shift()] = e
 assert.equal(names.length, 0);
 assert.equal(Object.keys(stack).length, 19);
 writeJson(addressesFile, stack);
+const startNonce = Number(BigInt(ordered[0].transaction.nonce));
 const broadcast = { transactions: [], receipts: [] };
 for (const { transaction } of ordered) {
   const receipt = await submitEnvelope(transaction, 12_000_000);
   broadcast.transactions.push({ hash: receipt.transactionHash });
   broadcast.receipts.push(receipt);
 }
+const deployTxHashes = broadcast.transactions.map((entry) => entry.hash);
 record('stack-broadcast', broadcast);
 record('stack-addresses', stack);
 
+const verifyAt = async (label, block, mode) => {
+  const report = await verifyDeployment({
+    rpc: rpcReader(endpoint),
+    config,
+    addresses: stack,
+    policy,
+    deployer,
+    startNonce,
+    txHashes: deployTxHashes,
+    endBlock: block,
+    mode,
+    requireFinalized: false,
+  });
+  const path = resolve(directory, label + '-verification.json');
+  writeJson(path, report);
+  return path;
+};
 const checker = (label, block, mode) => forge('script/CheckDisputes.s.sol:CheckDisputes',
   label + '-checker', block, { ...vars, DISPUTES_CHECK_MODE: mode });
 const initialized = await height();
+await verifyAt('deployment', initialized, 'pre-setup');
 checker('deployment', initialized, 'pre-setup');
-console.log('PASS actual DAO-owned Disputes deploy and pre-setup state check');
+console.log('PASS actual DAO-owned Disputes deploy, provenance verification, and pre-setup state check');
 
 stage = 'voter-collateral';
 await send(voter, token, 'approve(address,uint256)', staking, ether(4));
@@ -157,9 +178,10 @@ const votes = [];
 async function runVote(phase, mode) {
   stage = phase;
   const block = await height();
+  const verification = await verifyAt(phase, block, mode);
   checker(phase, block, mode);
   const text = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
-    phase + '-builder', block, { ...vars, CUTOVER_PHASE: phase });
+    phase + '-builder', block, { ...vars, CUTOVER_PHASE: phase, CUTOVER_VERIFICATION: verification });
   const match = text.match(/^\s*EVMScript\s*\r?\n\s*(0x[0-9a-f]+)\s*\r?\n\s*EVMScript hash\s*\r?\n\s*(0x[0-9a-f]{64})/mi);
   assert(match, 'Builder did not emit a CallsScript for ' + phase);
   const [, script, hash] = match;
@@ -172,9 +194,17 @@ async function runVote(phase, mode) {
   await send(voter, decision, 'vote(uint256,bool)', id, 'true');
   await warp(Number(settings[0]) + Number(settings[5]) + Number(settings[6]) + 1);
   assert.equal(await first(decision, 'canExecute(uint256)', [id], 'bool'), true);
-  // Recheck the real fork state immediately before execution, just as the reviewer will.
+  // Recheck the real fork state and provenance immediately before execution, just as the reviewer will.
   const executionBlock = await height();
+  const execVerification = await verifyAt(phase + '-execution', executionBlock, mode);
   checker(phase + '-execution', executionBlock, mode);
+  forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+    phase + '-execution-builder', executionBlock, {
+      ...vars,
+      CUTOVER_PHASE: phase,
+      CUTOVER_VERIFICATION: execVerification,
+      CUTOVER_EXPECTED_SCRIPT_HASH: hash.toLowerCase(),
+    });
   await send(voter, decision, 'executeVote(uint256,bytes)', id, script);
   writeFileSync(resolve(output, phase + '.hex'), script + '\n');
   votes.push({ phase, id, hash, actionId: details[7], block, executionBlock, settings });
@@ -195,7 +225,9 @@ for (const who of keepers) {
 }
 assert.equal(String(await first(stack.sortition, 'totalStaked()')), policy.minimumStake);
 await runVote('switch-agreement', 'before-agreement-switch');
-checker('post-cutover', await height(), 'post-cutover');
+const postBlock = await height();
+await verifyAt('post-cutover', postBlock, 'post-cutover');
+checker('post-cutover', postBlock, 'post-cutover');
 assert.equal(String(await first(agreement, 'getCurrentSettingId()')), '2');
 const setting = await read(agreement, 'getSetting(uint256)', ['2'], 'address,address,string,bytes');
 assert.equal(setting[0].toLowerCase(), stack.agreementAdapter.toLowerCase());

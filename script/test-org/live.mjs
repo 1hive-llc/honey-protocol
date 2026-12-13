@@ -277,6 +277,18 @@ const paths = {
 const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
 const checkerScript = 'script/CheckDisputes.s.sol:CheckDisputes';
 const deployScript = 'script/DeployDisputes.s.sol:DeployDisputes';
+const verifyCommand = (rpcUrl, mode, at, out) => command(
+  'node', 'script/cutover/verify-deployment.mjs',
+  '--config', paths.DISPUTES_CONFIG,
+  '--addresses', paths.DISPUTES_ADDRESSES,
+  '--policy', paths.CUTOVER_READINESS_CONFIG,
+  '--deployer', deployer.address,
+  '--start-nonce', String(journal.deployStartNonce),
+  '--tx-hashes', file('deploy-tx-hashes.json'),
+  '--block', String(at),
+  '--mode', mode,
+  '--rpc-url', rpcUrl,
+) + ' > ' + sh(out);
 const checkCommand = (rpcUrl, mode, at, log) => command('env', 'DISPUTES_CHECK_MODE=' + mode, 'forge', 'script',
   checkerScript, '--rpc-url', rpcUrl, '--fork-block-number', at, '--no-storage-caching', '-vv') + ' > ' + sh(log);
 function checked(log) {
@@ -284,20 +296,38 @@ function checked(log) {
   assert(output.includes('Script ran successfully.') && output.includes('| Check | Result |') && !output.includes('| FAIL |'),
     'Reviewer checker did not pass: ' + log);
 }
+function verified(primary, secondary, at) {
+  const firstText = readFileSync(primary, 'utf8');
+  const secondText = readFileSync(secondary, 'utf8');
+  assert.equal(firstText, secondText, 'Verifier output differed between primary and second RPC');
+  const report = JSON.parse(firstText);
+  assert.equal(report.passed, true, 'Verifier did not pass: ' + primary);
+  assert.equal(report.blockNumber, at, 'Verifier block height mismatch: ' + primary);
+}
 
-async function reviewVote(label, mode, phase) {
+async function reviewVote(label, mode, phase, expectedScript) {
   const at = await pinned();
   const base = label + '-' + at;
+  const verification = file(base + '-verification.json');
+  const secondVerification = file(base + '-second-rpc-verification.json');
   const checks = file(base + '-checker.log');
   const secondChecks = file(base + '-second-rpc-checker.log');
-  const commands = ['set -e', ...exportsFor(paths), checkCommand(endpoint, mode, at, checks)];
-  if (!fork) commands.push(checkCommand(second, mode, at, secondChecks));
+  const commands = [
+    'set -e',
+    ...exportsFor(paths),
+    verifyCommand(endpoint, mode, at, verification),
+    verifyCommand(second, mode, at, secondVerification),
+    command('cmp', verification, secondVerification),
+    checkCommand(endpoint, mode, at, checks),
+    checkCommand(second, mode, at, secondChecks),
+  ];
   reviewer(label, commands);
+  verified(verification, secondVerification, at);
   checked(checks);
-  if (!fork) checked(secondChecks);
-  const result = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover', at, {
-    ...paths, CUTOVER_PHASE: phase,
-  });
+  checked(secondChecks);
+  const env = { ...paths, CUTOVER_PHASE: phase, CUTOVER_VERIFICATION: verification };
+  if (expectedScript) env.CUTOVER_EXPECTED_SCRIPT_HASH = cast('keccak', expectedScript).toLowerCase();
+  const result = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover', at, env);
   writeFileSync(file(base + '-builder.log'), result + '\n');
   const match = result.match(/^\s*EVMScript\s*\n\s*(0x[0-9a-f]+)\s*\n\s*EVMScript hash\s*\n\s*(0x[0-9a-f]{64})/mi);
   assert(match && cast('keccak', match[1]).toLowerCase() === match[2].toLowerCase(), 'Invalid EVMScript builder output');
@@ -351,6 +381,10 @@ async function main() {
   const stack = { optimisticIdentityRegistry: zero };
   const keys = expectedCreations(config.identity.useOptimisticIdentityRegistry);
   const entries = sorted(readJson(ownPlan));
+  if (journal.deployStartNonce === undefined) {
+    journal.deployStartNonce = Number(BigInt(entries[0].transaction.nonce));
+    save();
+  }
   const proxyNames = { core: 'Disputes core proxy', sortition: 'sortition proxy', disputeKit: 'Classic dispute kit proxy' };
   for (const [i, item] of entries.entries()) {
     const key = item.transaction.to ? undefined : keys.shift();
@@ -361,6 +395,7 @@ async function main() {
   }
   assert.equal(keys.length, 0);
   put('addresses.json', stack);
+  put('deploy-tx-hashes.json', receipts.map((r) => r.transactionHash));
   put('deployment-broadcast.json', { transactions: receipts.map((r) => ({ hash: r.transactionHash })), receipts });
   await waitFor('Disputes deployment finality', async () => (await pinned()) >= Number(BigInt(receipts.at(-1).blockNumber)));
 
@@ -388,7 +423,7 @@ async function main() {
     if (!pending?.receipt && !(pending && await settle(pending))) {
       await waitFor('Decision Voting proposal ' + id + ' to become executable',
         () => first(decision, 'canExecute(uint256)', [id], 'bool'));
-      assert.equal(await reviewVote(label + '-execution', mode, phase), script, 'Reviewed payload differs from the voted bytes');
+      assert.equal(await reviewVote(label + '-execution', mode, phase, script), script, 'Reviewed payload differs from the voted bytes');
     }
     const execution = await transact(label + '-execute', 'Execute vote ' + n + ' — ' + description,
       voter, decision, 'executeVote(uint256,bytes)', id, script);
@@ -407,13 +442,23 @@ async function main() {
   await vote(3, 'switch-agreement', 'before-agreement-switch', 'Check Keeper readiness and switch new Agreement actions to Disputes');
   if (!journal.review.postCutover) {
     const at = await pinned();
+    const verification = file('post-cutover-verification.json');
+    const secondVerification = file('post-cutover-second-rpc-verification.json');
     const log = file('post-cutover-checker.log');
     const secondLog = file('post-cutover-second-rpc-checker.log');
-    const commands = ['set -e', ...exportsFor(paths), checkCommand(endpoint, 'post-cutover', at, log)];
-    if (!fork) commands.push(checkCommand(second, 'post-cutover', at, secondLog));
+    const commands = [
+      'set -e',
+      ...exportsFor(paths),
+      verifyCommand(endpoint, 'post-cutover', at, verification),
+      verifyCommand(second, 'post-cutover', at, secondVerification),
+      command('cmp', verification, secondVerification),
+      checkCommand(endpoint, 'post-cutover', at, log),
+      checkCommand(second, 'post-cutover', at, secondLog),
+    ];
     reviewer('post-cutover check', commands);
+    verified(verification, secondVerification, at);
     checked(log);
-    if (!fork) checked(secondLog);
+    checked(secondLog);
     journal.review.postCutover = true;
     save();
   }

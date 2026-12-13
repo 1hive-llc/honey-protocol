@@ -24,14 +24,18 @@ reserve its signers for the rehearsal so their nonces stay consistent. If anothe
 transaction consumes a planned nonce or a completed receipt leaves the chain,
 the driver stops with the relevant error. The run directory is ignored by Git.
 
-The driver waits for Decision Voting to permit execution. It pauses for the
-`CheckDisputes` state checks on both public RPCs before each vote submission
-and execution, and for the post-cutover check. The reviewer runs the printed
-commands from the same checkout in a separate terminal. Share the run directory
-so the reviewer can write their check logs. When the review passes, confirm in
-the driver. By default the primary RPC is `https://rpc.gnosischain.com` and the
-independent RPC is `https://gnosis.gateway.tenderly.co`. Use the flags shown by
-`--help` to change either endpoint.
+The driver waits for Decision Voting to permit execution. It pauses for
+`script/cutover/verify-deployment.mjs` (code/creation provenance, runtime
+bytecode and immutables, RNG wiring, upgrade/ownership/role/identity/approval
+event reconciliation) and `CheckDisputes` on both public RPCs at the same
+finalized height before each vote submission and execution, and for the
+post-cutover check. The reviewer runs the printed commands from the same
+checkout in a separate terminal and compares the verification JSON outputs byte
+for byte. Share the run directory so the reviewer can write their verification
+and check logs. When the review passes, confirm in the driver. By default the
+primary RPC is `https://rpc.gnosischain.com` and the independent RPC is
+`https://gnosis.gateway.tenderly.co`. Use the flags shown by `--help` to change
+either endpoint.
 
 The driver submits the three votes (`setup`, `enable-staking`,
 `switch-agreement`), stakes with the two Keepers between votes 2 and 3,
