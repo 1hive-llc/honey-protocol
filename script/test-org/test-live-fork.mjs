@@ -84,18 +84,19 @@ try {
   assert.equal(await drive(), 0);
   const finished = journal();
   const txCount = Object.values(finished.transactions).filter((entry) => entry.receipt).length;
-  assert.equal(txCount, 53);
-  assert.equal(new Set(Object.values(finished.transactions).map((entry) => entry.hash)).size, 53);
+  assert.equal(txCount, 72);
+  assert.equal(new Set(Object.values(finished.transactions).map((entry) => entry.hash)).size, 72);
   assert.equal(reviews, 7, 'Expected six pre-vote state checks and the final post-cutover check');
-  assert.equal(prompts, 54, 'Each sent transaction and the declined attempt must have a prompt');
+  assert.equal(prompts, 73, 'Each sent transaction and the declined attempt must have a prompt');
   const preview = JSON.parse(readFileSync(resolve(dir, 'preview.json'), 'utf8'));
   assert.equal(preview.agreementSetting, 2);
   assert.equal(String(preview.rehearsal.agreementRuling), '3');
+  assert.equal(String(preview.automationRehearsal.ruling), '1');
   assert.equal(preview.forkOnly, true);
   const gasTotal = Object.values(finished.transactions).reduce((sum, entry) => sum + BigInt(entry.receipt.gasUsed), 0n);
   const counts = { prompts, reviews, transactions: txCount, gasTotal: String(gasTotal) };
   writeFileSync(resolve(output, 'result.json'), JSON.stringify({ dir, block, ...counts, preview }, null, 2) + '\n');
-  console.log('PASS 53 loopback transactions, 54 confirmation prompts, 7 reviewer pauses, resume and Preview handoff');
+  console.log('PASS 72 loopback transactions, 73 confirmation prompts, 7 reviewer pauses, Human + Automation rulings, resume and Preview handoff');
 } finally {
   anvilProc.kill();
   log.end();

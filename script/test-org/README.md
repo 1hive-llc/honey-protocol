@@ -38,10 +38,11 @@ primary RPC is `https://rpc.gnosischain.com` and the independent RPC is
 either endpoint.
 
 The driver submits the three votes (`setup`, `enable-staking`,
-`switch-agreement`), stakes with the two Keepers between votes 2 and 3,
-exercises an Agreement challenge, and writes `preview.json` in the run
-directory. It also keeps vote builder logs, deployment receipts, and check
-results there.
+`switch-agreement`), stakes both Keepers under Human (policy 1) and Automation
+(policy 2) between votes 2 and 3, exercises a Human Agreement challenge and an
+Automation optimistic action challenge through to rulings, and writes
+`preview.json` in the run directory. It also keeps vote builder logs, deployment
+receipts, and check results there.
 
 To exercise the driver without signers, run its loopback fork test against a
 finalized Gnosis block. It impersonates two fork addresses (operator/voter/deployer

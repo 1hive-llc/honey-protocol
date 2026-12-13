@@ -462,11 +462,13 @@ async function main() {
   await vote(2, 'enable-staking', 'pre-cutover', 'Enable Disputes staking');
   await transact('keeper-funds', 'Send 3 TESTHNY to the second Keeper', voter, token, 'transfer(address,uint256)', keeper.address, ether(3));
   const stake = '100000000000000000';
+  const totalKeeperStake = '200000000000000000';
   for (const who of [voter, keeper]) {
-    await transact('approve-core-' + who.address, 'Approve 0.1 TESTHNY for Keeper stake', who, token, 'approve(address,uint256)', stack.core, stake);
-    await transact('stake-' + who.address, 'Stake 0.1 TESTHNY under policy 1', who, stack.core, 'setStake(uint96,uint256)', 1, stake);
+    await transact('approve-core-' + who.address, 'Approve 0.2 TESTHNY for Keeper stake across Human and Automation policies', who, token, 'approve(address,uint256)', stack.core, totalKeeperStake);
+    await transact('stake-' + who.address, 'Stake 0.1 TESTHNY under policy 1 (Human)', who, stack.core, 'setStake(uint96,uint256)', 1, stake);
+    await transact('stake-auto-' + who.address, 'Stake 0.1 TESTHNY under policy 2 (Automation)', who, stack.core, 'setStake(uint96,uint256)', 2, stake);
   }
-  const latestStake = journal.transactions['stake-' + keeper.address].receipt;
+  const latestStake = journal.transactions['stake-auto-' + keeper.address].receipt;
   await waitFor('Keeper stake finality', async () => (await pinned()) >= Number(BigInt(latestStake.blockNumber)));
   await vote(3, 'switch-agreement', 'before-agreement-switch', 'Check Keeper readiness, open case intake, and switch new Agreement actions to Disputes');
   if (!journal.review.postCutover) {
@@ -536,8 +538,56 @@ async function main() {
   assert.equal(outcome[8], false, 'Agreement action still challenged');
   const result = await read(agreement, 'getChallenge(uint256)', [String(outcome[7])], 'uint256,address,uint64,bytes,uint256,uint8,bool,bool,uint256,uint256');
   assert.equal(String(result[9]), '3', 'Expected the Agreement allow ruling');
+
+  // Exercise an Automation case through OptimisticExecutor without adding any extra Keeper stake.
+  await transact('auto-return-staking', 'Return sortition to staking phase before the Automation case', operator, stack.sortition, 'passPhase()');
+  await transact('auto-approve-voter', 'Approve submitter bond for OptimisticExecutor', voter, token, 'approve(address,uint256)', stack.executor, String(config.executor.submitterBond));
+  const readCall = cast('calldata', 'balanceOf(address)', voter.address);
+  await transact('auto-schedule', 'Schedule a read-only Automation action', voter, stack.executor,
+    'scheduleAction(uint256,address[],uint256[],bytes[],string)', 1, '[' + token + ']', '[0]', '[' + readCall + ']', 'Automation rehearsal');
+  await transact('auto-approve-keeper', 'Approve challenger bond for OptimisticExecutor', keeper, token, 'approve(address,uint256)', stack.executor, String(config.executor.challengerBond));
+  await transact('auto-challenge', 'Challenge the Automation action', keeper, stack.executor,
+    'challengeAction(uint256,uint256,string)', 1, 0, 'Automation rehearsal challenge');
+  const autoFee = String(await first(stack.optimisticAdapter, 'arbitrationCost()'));
+  await transact('auto-approve-fee', 'Approve Automation arbitration fee', voter, token, 'approve(address,uint256)', stack.optimisticAdapter, autoFee);
+  const autoDispute = await transact('auto-dispute', 'Open the Automation Dispute', voter, stack.executor,
+    'disputeAction(uint256,string,uint256)', 1, 'Automation rehearsal response', autoFee);
+  const autoCreated = withLog(autoDispute, stack.optimisticAdapter, 'KlerosDisputeCreated(uint256,uint256,address,bytes)');
+  const [autoLocalId, autoCoreId] = autoCreated.topics.slice(1, 3).map((topic) => String(BigInt(topic)));
+
+  if (!journal.transactions['auto-request-randomness']?.receipt)
+    await waitTime('the Automation staking phase', await timeAt(autoDispute) + config.core.minStakingTime);
+  const autoRequest = await transact('auto-request-randomness', 'Request randomness for Automation Keeper drawing', operator, stack.sortition, 'passPhase()');
+  if (!journal.transactions['auto-drawing-phase']?.receipt)
+    await waitTime('Automation randomness availability', await timeAt(autoRequest) + 30);
+  await transact('auto-drawing-phase', 'Start the Automation drawing phase', operator, stack.sortition, 'passPhase()');
+  const autoDraw = await transact('auto-draw', 'Draw one Keeper for the Automation Dispute', operator, stack.core, 'draw(uint256,uint256)', autoCoreId, 1);
+  const autoDrawLog = withLog(autoDraw, stack.core, 'Draw(address,uint256,uint256,uint256)');
+  const autoDrawn = address('0x' + autoDrawLog.topics[1].slice(-40));
+  const autoDrawnKeeper = [voter, keeper].find((who) => who.address === autoDrawn);
+  assert(autoDrawnKeeper, 'The drawn Automation Keeper is outside the rehearsal');
+  if (!journal.transactions['auto-voting-period']?.receipt)
+    await waitTime('the Automation evidence period', await timeAt(autoDispute) + config.automation.periods[0]);
+  const autoVoting = await transact('auto-voting-period', 'Open the Automation Dispute voting period', operator, stack.core, 'passPeriod(uint256)', autoCoreId);
+  await transact('auto-keeper-ruling', 'Cast the drawn Automation Keeper’s ruling in favor of the action', autoDrawnKeeper, stack.disputeKit,
+    'castVote(uint256,uint256[],uint256,uint256,string)', autoCoreId, '[0]', 1, 0, 'Automation rehearsal ruling');
+  if (!journal.transactions['auto-appeal-period']?.receipt)
+    await waitTime('the Automation voting period to end', await timeAt(autoVoting) + config.automation.periods[2]);
+  const autoAppeal = await transact('auto-appeal-period', 'Open the Automation Dispute appeal period', operator, stack.core, 'passPeriod(uint256)', autoCoreId);
+  if (!journal.transactions['auto-final-period']?.receipt)
+    await waitTime('the Automation appeal period to end', await timeAt(autoAppeal) + config.automation.periods[3]);
+  await transact('auto-final-period', 'End the Automation Dispute appeal period', operator, stack.core, 'passPeriod(uint256)', autoCoreId);
+  assert.equal(String(await first(stack.core, 'currentRuling(uint256)', [autoCoreId], 'uint256,bool,bool')), '1');
+  const autoExecRuling = await transact('auto-execute-ruling', 'Deliver the Automation Disputes ruling', operator, stack.core, 'executeRuling(uint256)', autoCoreId);
+  if (!journal.transactions['auto-resolve']?.receipt)
+    await waitTime('the Automation ruling delay', await timeAt(autoExecRuling) + config.executor.finalityDelay);
+  await transact('auto-resolve', 'Resolve the Automation action', operator, stack.executor, 'resolve(uint256)', 1);
+  await transact('auto-execute', 'Execute the allowed Automation action', operator, stack.executor, 'execute(uint256)', 1);
+
   put('preview.json', { chainId: 100, forkOnly: fork, org, stack, config, legacy, policy, rng,
-    agreementSetting: 2, rehearsal: { action, coreId, adapterId, drawn, agreementRuling: result[9] } });
+    agreementSetting: 2,
+    rehearsal: { action, coreId, adapterId, drawn, agreementRuling: result[9] },
+    automationRehearsal: { actionId: '1', localId: autoLocalId, coreId: autoCoreId, drawn: autoDrawn, ruling: '1' } });
   console.log('Rehearsal passed. Preview handoff ' + file('preview.json'));
 }
 

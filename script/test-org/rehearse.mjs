@@ -233,10 +233,11 @@ assert.equal(await first(stack.core, 'paused()', [], 'bool'), false);
 stage = 'keeper-stake';
 await send(voter, token, 'transfer(address,uint256)', keeper, ether(3));
 for (const who of keepers) {
-  await send(who, token, 'approve(address,uint256)', stack.core, '100000000000000000');
+  await send(who, token, 'approve(address,uint256)', stack.core, '200000000000000000');
   await send(who, stack.core, 'setStake(uint96,uint256)', '1', '100000000000000000');
+  await send(who, stack.core, 'setStake(uint96,uint256)', '2', '100000000000000000');
 }
-assert.equal(String(await first(stack.sortition, 'totalStaked()')), policy.minimumStake);
+assert.equal(String(await first(stack.sortition, 'totalStaked()')), '400000000000000000');
 await runVote('switch-agreement', 'before-agreement-switch');
 const postBlock = await height();
 await verifyAt('post-cutover', postBlock, 'post-cutover');
