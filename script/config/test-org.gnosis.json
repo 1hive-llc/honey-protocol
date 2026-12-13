@@ -1,0 +1,26 @@
+{
+  "agreement": {
+    "appId": "0x34c62f3aec3073826f39c2c35e9a1297d9dbf3cc77472283106f09eee9cf47bf",
+    "base": "0xE2B44F206f4Ce313c6D3B85496A7f85194Ec10FB"
+  },
+  "chainId": 100,
+  "convictionVoting": {
+    "appId": "0xca60629a22f03bcad7738fee1a6f0c5863eb89463621b40566a6799b82cbe184",
+    "base": "0x4E18915179A846F90b0342f16E0B274090733AC7"
+  },
+  "daoFactory": "0x4037f97fcc94287257e50bd14c7da9cb4df18250",
+  "decisionVoting": {
+    "appId": "0x705b5084c67966bb8e4640b28bab7a1e51e03d209d84e3a04d2a4f7415f93b34",
+    "base": "0x4fdC6f0684128f1234C4c053e7fe998324c1839A"
+  },
+  "stakingFactory": "0x26a08ca181a371b61d6f238ed635fff91465e1a4",
+  "tokenFactory": "0xf7d36d4d46CDA364eDc85E5561450183469484C5",
+  "tokenManager": {
+    "appId": "0xa2a1b99c88fa1519d5f1a8efa0c90cfd0e570095d71a4d45850205108a8f9a70",
+    "base": "0xbbA6F5611202B2E1A24c8cFcBB4278754ebcBe99"
+  },
+  "vault": {
+    "appId": "0x9ac98dc5f995bf0211ed589ef022719d1487e5cb2bab505676f0d084c07cf89a",
+    "base": "0xA6aD366bfD2f43615bbeC56f50cf606036fc11fe"
+  }
+}

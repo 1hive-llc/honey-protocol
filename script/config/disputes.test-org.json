@@ -1,0 +1,77 @@
+{
+  "agreement": {
+    "app": "0x0000000000000000000000000000000000000000",
+    "content": "0x546869732074657374206f72672072656865617273657320676f7665726e616e636520616e642064697370757465207265736f6c7574696f6e207573696e67207465737420746f6b656e732e",
+    "previousArbitrator": "0x0000000000000000000000000000000000000000",
+    "previousSettingId": 1,
+    "title": "Test Disputes covenant"
+  },
+  "automation": {
+    "alpha": 5000,
+    "feePerKeeper": 2000000000000000,
+    "hiddenVotes": false,
+    "keepersForAppealJump": 5,
+    "minStake": 100000000000000000,
+    "periods": [
+      60,
+      60,
+      120,
+      120
+    ]
+  },
+  "chainId": 100,
+  "content": {
+    "responseDuration": 300,
+    "sideFundingTarget": 200000000000000000,
+    "treasury": "0x0000000000000000000000000000000000000000"
+  },
+  "core": {
+    "automationKeepers": 1,
+    "classicKit": 1,
+    "feeRate": 1000000000000000000,
+    "feeRateDecimals": 18,
+    "humanKeepers": 1,
+    "maxDrawingTime": 300,
+    "maxStakePerKeeper": 10000000000000000000,
+    "maxTotalStaked": 1000000000000000000000,
+    "minStakingTime": 60,
+    "treeBranching": 5
+  },
+  "dao": "0x0000000000000000000000000000000000000000",
+  "deployer": "0x0000000000000000000000000000000000000000",
+  "executor": {
+    "challengeDuration": 300,
+    "challengerBond": 100000000000000000,
+    "executionWindow": 900,
+    "finalityDelay": 60,
+    "metadataURI": "data:text/plain,Test%20org%20Disputes%20rehearsal",
+    "responseDuration": 300,
+    "submitterBond": 100000000000000000
+  },
+  "guardian": "0x0000000000000000000000000000000000000000",
+  "honey": "0x0000000000000000000000000000000000000000",
+  "human": {
+    "alpha": 5000,
+    "feePerKeeper": 1000000000000000,
+    "hiddenVotes": false,
+    "keepersForAppealJump": 5,
+    "minStake": 100000000000000000,
+    "periods": [
+      60,
+      60,
+      120,
+      120
+    ]
+  },
+  "identity": {
+    "applicationBond": 100000000000000000,
+    "challengeBond": 100000000000000000,
+    "challengeDuration": 300,
+    "exitDelay": 900,
+    "responseBond": 100000000000000000,
+    "responseDuration": 300,
+    "useOptimisticIdentityRegistry": false
+  },
+  "rng": "0x0000000000000000000000000000000000000000",
+  "wrappedNative": "0xe91d153e0b41518a2ce8dd3d7944fa863463a97d"
+}
