@@ -154,7 +154,8 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
   mkdirSync('cache/disputes-local', { recursive: true });
   const directory = mkdtempSync('cache/disputes-local/state.');
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const node = anvil(process.env.DISPUTES_LOCAL_ANVIL, directory);
+  const anvilTimeouts = { forgeTimeoutMs: 30_000, rpcTimeoutMs: 15_000 };
+  const node = anvil(process.env.DISPUTES_LOCAL_ANVIL, directory, anvilTimeouts);
   const operator = actor('Local DAO operator');
   const member = actor('Local Honey holder');
   await node.unlock(operator);
@@ -368,7 +369,7 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
       }), /Verification must use a finalized block/);
   });
 
-  await t.test('preserves exact large starting nonces beyond 2^53 through verifier and JSON', async () => snapshot(async () => {
+  await t.test('preserves exact large starting nonces beyond 2^53 through verifier and JSON', { timeout: 60_000 }, async () => snapshot(async () => {
     const bigStart = 9007199254740993n;
     const bigConfig = structuredClone(config);
     bigConfig.deployer = actor('Large nonce deployer');
@@ -376,7 +377,7 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     await node.call('anvil_setNonce', bigConfig.deployer, '0x' + bigStart.toString(16));
     const subDir = mkdtempSync('cache/disputes-local/bignonce.');
     try {
-      const subNode = anvil(process.env.DISPUTES_LOCAL_ANVIL, subDir);
+      const subNode = anvil(process.env.DISPUTES_LOCAL_ANVIL, subDir, anvilTimeouts);
       const deployed = await deployStack(subNode, subDir, bigConfig, policy, legacy);
       assert.equal(deployed.startNonce, bigStart);
       const report = await deployed.verify('pre-setup');
