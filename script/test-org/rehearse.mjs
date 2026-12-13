@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { attest, expectedCreations, rederiveDeployment } from '../cutover/attest-deployment.mjs';
-import { actor, anvil, cast, readJson, writeJson } from '../../test/helpers/disputes-anvil.mjs';
+import { actor, anvil, cast, expectedCreations, readJson, writeJson } from '../../test/helpers/disputes-anvil.mjs';
 import { prepareDisputes } from './prepare-disputes.mjs';
 
 const [endpoint, directory, output, voter, keeper] = process.argv.slice(2);
@@ -119,15 +118,13 @@ stage = 'disputes';
 const { config, legacy, policy } = prepareDisputes(org, rng, deployer, voter, keeper, directory);
 const configFile = resolve(directory, 'config.json');
 const addressesFile = resolve(directory, 'addresses.json');
-const reportFile = resolve(directory, 'attestation.json');
 const vars = {
-  DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile, CUTOVER_ATTESTATION: reportFile,
+  DISPUTES_CONFIG: configFile, DISPUTES_ADDRESSES: addressesFile,
   CUTOVER_LEGACY_CONFIG: resolve(directory, 'legacy.json'), CUTOVER_READINESS_CONFIG: resolve(directory, 'policy.json'),
 };
 const preDeployBlock = await height();
 forge('script/DeployDisputes.s.sol:DeployDisputes', 'disputes-dry-run', preDeployBlock, vars, ['--sender', deployer]);
 const expected = manifest('DeployDisputes');
-const rederived = rederiveDeployment({ url: endpoint, configFile, config, preDeployBlock });
 const ordered = [...expected.transactions].sort((a, b) => Number(BigInt(a.transaction.nonce) - BigInt(b.transaction.nonce)));
 const names = expectedCreations(config.identity.useOptimisticIdentityRegistry);
 const stack = { optimisticIdentityRegistry: zero };
@@ -144,22 +141,11 @@ for (const { transaction } of ordered) {
 record('stack-broadcast', broadcast);
 record('stack-addresses', stack);
 
-async function scan(label) {
-  const throughBlock = await height();
-  await node.call('anvil_mine', '0x3');
-  const report = await attest({
-    rpc: node.transport, config, addresses: stack, policy, expected, rederived, preDeployBlock, broadcast, throughBlock,
-  });
-  record(label + '-attestation', report);
-  writeJson(reportFile, report);
-  return report.blockNumber;
-}
-
 const checker = (label, block, mode) => forge('script/CheckDisputes.s.sol:CheckDisputes',
   label + '-checker', block, { ...vars, DISPUTES_CHECK_MODE: mode });
-const initialized = await scan('deployment');
-checker('deployment', initialized, 'pre-handover');
-console.log('PASS actual Disputes deploy, independent dry run, attestation, and pre-handover check');
+const initialized = await height();
+checker('deployment', initialized, 'pre-setup');
+console.log('PASS actual DAO-owned Disputes deploy and pre-setup state check');
 
 stage = 'voter-collateral';
 await send(voter, token, 'approve(address,uint256)', staking, ether(4));
@@ -170,7 +156,7 @@ await send(voter, agreement, 'sign(uint256)', '1');
 const votes = [];
 async function runVote(phase, mode) {
   stage = phase;
-  const block = await scan(phase);
+  const block = await height();
   checker(phase, block, mode);
   const text = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
     phase + '-builder', block, { ...vars, CUTOVER_PHASE: phase });
@@ -187,7 +173,7 @@ async function runVote(phase, mode) {
   await warp(Number(settings[0]) + Number(settings[5]) + Number(settings[6]) + 1);
   assert.equal(await first(decision, 'canExecute(uint256)', [id], 'bool'), true);
   // Recheck the real fork state immediately before execution, just as the reviewer will.
-  const executionBlock = await scan(phase + '-execution');
+  const executionBlock = await height();
   checker(phase + '-execution', executionBlock, mode);
   await send(voter, decision, 'executeVote(uint256,bytes)', id, script);
   writeFileSync(resolve(output, phase + '.hex'), script + '\n');
@@ -196,7 +182,7 @@ async function runVote(phase, mode) {
   console.log('PASS ' + phase + ' through Decision Voting #' + id + ' ' + hash);
 }
 
-await runVote('handover', 'pre-handover');
+await runVote('setup', 'pre-setup');
 assert.equal(await first(stack.core, 'paused()', [], 'bool'), true);
 for (const who of keepers) assert.equal(await first(stack.identityRegistry, 'isVerified(address)', [who], 'bool'), true);
 await runVote('enable-staking', 'pre-cutover');

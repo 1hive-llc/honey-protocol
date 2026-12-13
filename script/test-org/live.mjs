@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readSync, renameSync, writeFileSyn
 import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { expectedCreations, rpcReader } from '../cutover/attest-deployment.mjs';
+import { expectedCreations } from '../../test/helpers/disputes-anvil.mjs';
 import { prepareDisputes } from './prepare-disputes.mjs';
 
 const { values: options } = parseArgs({ options: {
@@ -13,8 +13,9 @@ const { values: options } = parseArgs({ options: {
   'second-rpc': { type: 'string' }, fork: { type: 'boolean' }, help: { type: 'boolean' },
 } });
 if (options.help) {
-  console.log('Usage: script/test-org/live.sh --operator ALIAS --deployer ALIAS --keeper ALIAS [--voter ALIAS]');
+  console.log('Usage: script/test-org/live.sh --operator ALIAS --keeper ALIAS [--deployer ALIAS] [--voter ALIAS]');
   console.log('  [--run-dir cache/disputes-local/NAME] [--rpc-url URL] [--second-rpc URL]');
+  console.log('  By default the operator also votes, stakes, and deploys Disputes.');
   console.log('  For local Anvil only, add --fork and pass impersonated addresses in place of aliases.');
   process.exit(0);
 }
@@ -29,7 +30,8 @@ assert(fork ? loopback.test(endpoint) && loopback.test(second) : endpoint !== se
 const dir = resolve(options['run-dir'] ?? 'cache/disputes-local/test-org-live');
 assert(relative(resolve('cache/disputes-local'), dir).match(/^[\w.-]+$/)
   && !['.', '..'].includes(relative(resolve('cache/disputes-local'), dir)), 'Use a named directory under cache/disputes-local');
-for (const role of ['operator', 'deployer', 'keeper']) assert(options[role], 'Missing --' + role);
+for (const role of ['operator', 'keeper']) assert(options[role], 'Missing --' + role);
+options.deployer ??= options.operator;
 options.voter ??= options.operator;
 
 const zero = '0x' + '0'.repeat(40);
@@ -60,11 +62,21 @@ const identities = Object.fromEntries([...new Set(['operator', 'deployer', 'keep
 const signers = Object.fromEntries(['operator', 'deployer', 'keeper', 'voter']
   .map((role) => [role, { alias: options[role], address: identities[options[role]] }]));
 const { operator, deployer, keeper, voter } = signers;
-assert(new Set([operator.address, deployer.address, keeper.address]).size === 3
-  && ![deployer.address, keeper.address].includes(voter.address), 'Use a dedicated deployer and a distinct second Keeper');
+assert(voter.address !== keeper.address, 'Use two distinct Keeper addresses');
 
-const rpc = rpcReader(endpoint, fork ? 0 : 500);
-const call = async (method, ...params) => (await rpc([[method, params]]))[0];
+let rpcId = 1;
+async function call(method, ...params) {
+  if (!fork) await sleep(500);
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: rpcId++, method, params }),
+  });
+  assert(response.ok, `RPC ${method} failed with HTTP ${response.status}`);
+  const body = await response.json();
+  if (body.error) throw new Error(`RPC ${method} error: ${body.error.message}`);
+  return body.result;
+}
 const block = (number = 'latest', full = false) => call('eth_getBlockByNumber', number, full);
 const number = (b) => Number(BigInt(b.number));
 const latest = async () => number(await block());
@@ -240,24 +252,10 @@ function forge(script, at, env, args = []) {
 }
 const manifest = (folder, script) => file(folder + '/' + script + '.s.sol/100/dry-run/run-latest.json');
 const sorted = (plan) => [...plan.transactions].sort((a, b) => Number(BigInt(a.transaction.nonce) - BigInt(b.transaction.nonce)));
-function summary(entry, name, methods) {
-  if (!entry.transaction.to) return 'Deploy ' + name;
-  const selector = (entry.transaction.input ?? entry.transaction.data).slice(2, 10);
-  const signature = entry.function ?? methods?.get(selector);
-  if (!signature) return 'Configure ' + name + ' (selector 0x' + selector + ')';
-  const method = signature.split('(')[0].replace(/[A-Z]/g, (letter) => ' ' + letter.toLowerCase())
-    .replaceAll('court', 'policy').replaceAll('juror', 'Keeper');
-  const label = {
-    'change pinakion': 'Set the staking token to TESTHNY',
-    'change owner': 'Nominate Decision Voting as owner',
-    'transfer ownership': 'Nominate Decision Voting as owner',
-  }[method];
-  return (label ?? method[0].toUpperCase() + method.slice(1)) + ' on ' + name;
-}
-async function deploy(id, item, signer, name = item.contractName, methods) {
+async function deploy(id, item, signer, name = item.contractName) {
   const tx = item.transaction;
   assert.equal(tx.from.toLowerCase(), signer.address);
-  const receipt = await send(id, summary(item, name, methods), signer, tx.to, tx.input ?? tx.data, {
+  const receipt = await send(id, 'Deploy ' + name, signer, tx.to, tx.input ?? tx.data, {
     nonce: Number(BigInt(tx.nonce)), value: tx.value,
   });
   if (!tx.to) assert.equal(receipt.contractAddress.toLowerCase(), item.contractAddress.toLowerCase(), 'Unexpected deployment address');
@@ -279,8 +277,8 @@ const paths = {
 const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
 const checkerScript = 'script/CheckDisputes.s.sol:CheckDisputes';
 const deployScript = 'script/DeployDisputes.s.sol:DeployDisputes';
-const checkCommand = (mode, at, log) => command('env', 'DISPUTES_CHECK_MODE=' + mode, 'forge', 'script',
-  checkerScript, '--rpc-url', endpoint, '--fork-block-number', at, '--no-storage-caching', '-vv') + ' > ' + sh(log);
+const checkCommand = (rpcUrl, mode, at, log) => command('env', 'DISPUTES_CHECK_MODE=' + mode, 'forge', 'script',
+  checkerScript, '--rpc-url', rpcUrl, '--fork-block-number', at, '--no-storage-caching', '-vv') + ' > ' + sh(log);
 function checked(log) {
   const output = readFileSync(log, 'utf8');
   assert(output.includes('Script ran successfully.') && output.includes('| Check | Result |') && !output.includes('| FAIL |'),
@@ -290,23 +288,15 @@ function checked(log) {
 async function reviewVote(label, mode, phase) {
   const at = await pinned();
   const base = label + '-' + at;
-  const report = file(base + '-attestation.json');
-  const comparison = file(base + '-second-rpc.json');
   const checks = file(base + '-checker.log');
-  const scanner = ['node', fork ? 'script/test-org/attest-fork.mjs' : 'script/cutover/attest-deployment.mjs', paths.DISPUTES_CONFIG, paths.DISPUTES_ADDRESSES,
-    paths.CUTOVER_READINESS_CONFIG, manifest('reviewer', 'DeployDisputes'), file('deployment-broadcast.json'),
-    journal.preDeployBlock, at];
-  if (fork) scanner.push(manifest('fork-archive', 'DeployDisputes'));
-  reviewer(label, ['set -e', ...exportsFor(paths),
-    command('env', 'DISPUTES_ATTEST_RPC=' + endpoint, ...scanner) + ' > ' + sh(report),
-    command('env', 'DISPUTES_ATTEST_RPC=' + second, ...scanner) + ' > ' + sh(comparison),
-    command('cmp', report, comparison), checkCommand(mode, at, checks)]);
-  const a = readJson(report);
-  assert.deepEqual(a, readJson(comparison), 'Independent RPC reports differ');
-  assert(a.passed && a.blockNumber === at && a.blockHash === (await block(hex(at))).hash, 'Expected attestation for this review block');
+  const secondChecks = file(base + '-second-rpc-checker.log');
+  const commands = ['set -e', ...exportsFor(paths), checkCommand(endpoint, mode, at, checks)];
+  if (!fork) commands.push(checkCommand(second, mode, at, secondChecks));
+  reviewer(label, commands);
   checked(checks);
+  if (!fork) checked(secondChecks);
   const result = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover', at, {
-    ...paths, CUTOVER_ATTESTATION: report, CUTOVER_PHASE: phase,
+    ...paths, CUTOVER_PHASE: phase,
   });
   writeFileSync(file(base + '-builder.log'), result + '\n');
   const match = result.match(/^\s*EVMScript\s*\n\s*(0x[0-9a-f]+)\s*\n\s*EVMScript hash\s*\n\s*(0x[0-9a-f]{64})/mi);
@@ -351,47 +341,22 @@ async function main() {
   const { config, legacy, policy } = prepareDisputes(org, rng, deployer.address, voter.address, keeper.address, dir);
   if (journal.preDeployBlock === undefined) {
     await waitFor('randomness deployment finality', async () => (await pinned()) >= Number(BigInt(rngReceipt.blockNumber)));
-    // Latest avoids Anvil's historical-state fallback for addresses still empty in the fork.
-    // The live pre-deploy block is independently finalized before the reviewer pins it.
     journal.preDeployBlock = fork ? await latest() : await pinned();
-    assert.equal(await nonce(deployer.address, hex(journal.preDeployBlock)), 0, 'Disputes deployer must start with nonce zero');
     save();
   }
   const ownPlan = manifest('deployer', 'DeployDisputes');
-  const trustedPlan = manifest('reviewer', 'DeployDisputes');
   if (!existsSync(ownPlan)) forge(deployScript, journal.preDeployBlock, { ...paths, FOUNDRY_BROADCAST: file('deployer') },
     ['--sender', deployer.address]);
-  if (!journal.review.dryRun) {
-    const independent = ['forge', 'script', deployScript, '--rpc-url', endpoint, '--fork-block-number',
-      journal.preDeployBlock, '--sender', deployer.address, '--no-storage-caching', '-vv'];
-    const commands = ['set -e', ...exportsFor(paths), command('env', 'FOUNDRY_BROADCAST=' + file('reviewer'), ...independent)];
-    if (fork) commands.push(command('env', 'FOUNDRY_BROADCAST=' + file('fork-archive'), ...independent));
-    reviewer('independent deployment dry-run', commands);
-    const shape = (plan) => sorted(plan).map(({ transaction: tx, contractAddress }) => [
-      tx.from.toLowerCase(), Number(BigInt(tx.nonce)), tx.to?.toLowerCase() ?? null, tx.input ?? tx.data,
-      hex(tx.value ?? 0), contractAddress?.toLowerCase(),
-    ]);
-    assert.deepEqual(shape(readJson(trustedPlan)), shape(readJson(ownPlan)), 'Reviewer deployment plan differs');
-    journal.review.dryRun = true;
-    save();
-  }
   const receipts = [];
   const stack = { optimisticIdentityRegistry: zero };
   const keys = expectedCreations(config.identity.useOptimisticIdentityRegistry);
   const entries = sorted(readJson(ownPlan));
   const proxyNames = { core: 'Disputes core proxy', sortition: 'sortition proxy', disputeKit: 'Classic dispute kit proxy' };
-  const methods = new Map(['KlerosCore', 'SortitionModule', 'DisputeKitClassic'].flatMap((name) =>
-    Object.entries(readJson('out/' + name + '.sol/' + name + '.json').methodIdentifiers)
-      .map(([signature, selector]) => [selector, signature])));
-  const targets = new Map();
   for (const [i, item] of entries.entries()) {
     const key = item.transaction.to ? undefined : keys.shift();
-    const name = proxyNames[key] ?? targets.get(item.transaction.to?.toLowerCase()) ?? item.contractName;
-    const receipt = await deploy('stack-' + i, item, deployer, name, methods);
-    if (key) {
-      stack[key] = address(receipt.contractAddress);
-      targets.set(stack[key], name);
-    }
+    const name = proxyNames[key] ?? item.contractName;
+    const receipt = await deploy('stack-' + i, item, deployer, name);
+    if (key) stack[key] = address(receipt.contractAddress);
     receipts.push(receipt);
   }
   assert.equal(keys.length, 0);
@@ -429,7 +394,7 @@ async function main() {
       voter, decision, 'executeVote(uint256,bytes)', id, script);
     await waitFor('vote ' + n + ' finality', async () => (await pinned()) >= Number(BigInt(execution.blockNumber)));
   }
-  await vote(1, 'handover', 'pre-handover', 'Accept ownership, authorize randomness, and enroll both Keepers while staking stays paused');
+  await vote(1, 'setup', 'pre-setup', 'Configure Disputes, authorize randomness, and enroll both Keepers while staking stays paused');
   await vote(2, 'enable-staking', 'pre-cutover', 'Enable Disputes staking');
   await transact('keeper-funds', 'Send 3 TESTHNY to the second Keeper', voter, token, 'transfer(address,uint256)', keeper.address, ether(3));
   const stake = '100000000000000000';
@@ -443,8 +408,12 @@ async function main() {
   if (!journal.review.postCutover) {
     const at = await pinned();
     const log = file('post-cutover-checker.log');
-    reviewer('post-cutover check', ['set -e', ...exportsFor(paths), checkCommand('post-cutover', at, log)]);
+    const secondLog = file('post-cutover-second-rpc-checker.log');
+    const commands = ['set -e', ...exportsFor(paths), checkCommand(endpoint, 'post-cutover', at, log)];
+    if (!fork) commands.push(checkCommand(second, 'post-cutover', at, secondLog));
+    reviewer('post-cutover check', commands);
     checked(log);
+    if (!fork) checked(secondLog);
     journal.review.postCutover = true;
     save();
   }

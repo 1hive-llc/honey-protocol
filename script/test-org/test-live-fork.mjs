@@ -32,11 +32,11 @@ const endpoint = await new Promise((accept, reject) => {
 });
 
 const node = anvil(endpoint, dir);
-const parties = ['operator and voter', 'Disputes deployer', 'second Keeper'].map((name) => actor('Live driver fork ' + name));
+const parties = ['operator and voter', 'second Keeper'].map((name) => actor('Live driver fork ' + name));
 for (const who of parties) await node.unlock(who);
 await node.call('anvil_setAutomine', false);
 const args = ['script/test-org/live.sh', '--fork', '--rpc-url', endpoint, '--run-dir', dir,
-  '--operator', parties[0], '--deployer', parties[1], '--keeper', parties[2]];
+  '--operator', parties[0], '--keeper', parties[1]];
 const journal = () => JSON.parse(readFileSync(journalFile, 'utf8'));
 let prompts = 0;
 let reviews = 0;
@@ -83,17 +83,19 @@ try {
   writeFileSync(journalFile, JSON.stringify(partial, null, 2));
   assert.equal(await drive(), 0);
   const finished = journal();
-  assert.equal(Object.values(finished.transactions).filter((entry) => entry.receipt).length, 75);
-  assert.equal(new Set(Object.values(finished.transactions).map((entry) => entry.hash)).size, 75);
-  assert.equal(reviews, 8, 'Expected one independent dry-run, six pre-vote reviews and the final check');
-  assert.equal(prompts, 76, 'Each sent transaction and the declined attempt must have a prompt');
+  const txCount = Object.values(finished.transactions).filter((entry) => entry.receipt).length;
+  assert.equal(txCount, 53);
+  assert.equal(new Set(Object.values(finished.transactions).map((entry) => entry.hash)).size, 53);
+  assert.equal(reviews, 7, 'Expected six pre-vote state checks and the final post-cutover check');
+  assert.equal(prompts, 54, 'Each sent transaction and the declined attempt must have a prompt');
   const preview = JSON.parse(readFileSync(resolve(dir, 'preview.json'), 'utf8'));
   assert.equal(preview.agreementSetting, 2);
   assert.equal(String(preview.rehearsal.agreementRuling), '3');
   assert.equal(preview.forkOnly, true);
-  const counts = { prompts, reviews, transactions: 75 };
+  const gasTotal = Object.values(finished.transactions).reduce((sum, entry) => sum + BigInt(entry.receipt.gasUsed), 0n);
+  const counts = { prompts, reviews, transactions: txCount, gasTotal: String(gasTotal) };
   writeFileSync(resolve(output, 'result.json'), JSON.stringify({ dir, block, ...counts, preview }, null, 2) + '\n');
-  console.log('PASS 75 loopback transactions, 76 confirmation prompts, 8 reviewer pauses, resume and Preview handoff');
+  console.log('PASS 53 loopback transactions, 54 confirmation prompts, 7 reviewer pauses, resume and Preview handoff');
 } finally {
   anvilProc.kill();
   log.end();
