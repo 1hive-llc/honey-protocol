@@ -39,7 +39,7 @@ export CUTOVER_CELESTE="$(documented_address 'Celeste court')"
 export GNOSIS_CUTOVER_REHEARSAL=true
 
 anvil --host 127.0.0.1 --port 0 --accounts 0 --chain-id 100 --slots-in-an-epoch 1 \
-  --fork-url 'https://gnosis-rpc.publicnode.com' --fork-block-number "$block" \
+  --fork-url "${GNOSIS_FORK_RPC:-https://rpc.gnosischain.com}" --fork-block-number "$block" \
   --compute-units-per-second 120 --fork-retry-backoff 1500 \
   > >(awk '!/Mnemonic:|Private Keys/ { print; fflush() }' >"$output/anvil.log") 2>&1 &
 anvil_pid=$!

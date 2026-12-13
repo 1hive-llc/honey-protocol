@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "node --test test/sourcify-publish.test.mjs test/verify-deployment.test.mjs && forge fmt --check && forge build && forge test && npm run abi:check",
+    "check": "forge fmt --check && forge build && node --test test/sourcify-publish.test.mjs test/verify-deployment.test.mjs && forge test && npm run abi:check",
     "verify:sourcify": "node scripts/sourcify-publish.mjs",
     "abi:export": "node scripts/export-abi.mjs",
     "abi:check": "node scripts/export-abi.mjs --check",

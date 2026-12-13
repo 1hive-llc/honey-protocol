@@ -111,8 +111,8 @@ contract DeployContentChallengeTest is Test {
         canonicalRegistry.setDepositor(address(adapter), true);
         canonicalRegistry.setManager(StakeContext.CONTENT_CHALLENGE, address(manager));
         vm.stopPrank();
-        vm.warp(block.timestamp + canonicalRegistry.MANAGER_CHANGE_DELAY());
-        canonicalRegistry.activateManager(StakeContext.CONTENT_CHALLENGE);
+        assertEq(canonicalRegistry.contextManager(StakeContext.CONTENT_CHALLENGE), address(manager));
+        assertEq(canonicalRegistry.pendingManagerCount(), 0);
         assertEq(canonicalRegistry.owner(), registryOwner);
         assertEq(canonicalRegistry.totalBalanceOf(member), 10 ether);
         _assertWiring(canonicalRegistry, manager, adapter, address(existingArbitrator));

@@ -373,7 +373,6 @@ contract CheckDisputes is DisputesConfig {
             failures += _row(
                 "StakeRegistry managers and depositors deferred until cutover",
                 ledger.managerContextCount() == 0 && ledger.depositorCount() == 0 && ledger.pendingManagerCount() == 0
-                    && (mode != Mode.PreSetup || (!ledger.depositsStarted() && ledger.totalDeposited() == 0))
                     && ledger.stakeToken().balanceOf(d.stakeRegistry) >= ledger.totalDeposited()
                     && address(intents.honey()) == c.honey && address(intents.stakeRegistry()) == d.stakeRegistry
                     && address(intents.manager()) == d.contentManager
@@ -383,6 +382,7 @@ contract CheckDisputes is DisputesConfig {
         failures += _row(
             "Exact StakeRegistry managers",
             ledger.managerContextCount() == (c.identity.useOptimisticIdentityRegistry ? 4 : 1)
+                && ledger.pendingManagerCount() == 0
                 && ledger.contextManager(StakeContext.CONTENT_CHALLENGE) == d.contentManager
                 && ledger.contextManager(StakeContext.IDENTITY_BOND) == d.optimisticIdentityRegistry
                 && ledger.contextManager(StakeContext.REGISTRY_CHALLENGE_BOND) == d.optimisticIdentityRegistry

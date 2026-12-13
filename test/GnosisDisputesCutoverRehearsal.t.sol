@@ -127,8 +127,6 @@ contract GnosisDisputesCutoverRehearsal is Test {
         DisputesConfig.Deployment memory d =
             abi.decode(vm.parseJson(vm.readFile(vm.envString("DISPUTES_ADDRESSES"))), (DisputesConfig.Deployment));
         console2.log("PASS loaded stack deployed on loopback Anvil");
-        BuildDisputesCutover builder = new BuildDisputesCutover();
-        CheckDisputes checker = new CheckDisputes();
         DisputesReadiness.Policy memory policy;
         policy.keepers = new address[](1);
         policy.keepers[0] = keeper;
@@ -141,6 +139,8 @@ contract GnosisDisputesCutoverRehearsal is Test {
         uint256 switchBlock = vm.envUint("CUTOVER_SWITCH_BLOCK");
 
         vm.createSelectFork(forkUrl, setupBlock);
+        BuildDisputesCutover builder = new BuildDisputesCutover();
+        CheckDisputes checker = new CheckDisputes();
         _rampParticipants();
         checker.check(configPath, d, CheckDisputes.Mode.PreSetup, policy);
         BuildDisputesCutover.Verification memory setupVerification =
@@ -156,6 +156,8 @@ contract GnosisDisputesCutoverRehearsal is Test {
         checker.check(configPath, d, CheckDisputes.Mode.PreCutover, policy);
 
         vm.createSelectFork(forkUrl, enableBlock);
+        builder = new BuildDisputesCutover();
+        checker = new CheckDisputes();
         _rampParticipants();
         checker.check(configPath, d, CheckDisputes.Mode.PreCutover, policy);
         BuildDisputesCutover.Verification memory enableVerification =
@@ -166,18 +168,20 @@ contract GnosisDisputesCutoverRehearsal is Test {
         _executeCutoverVote(enableStaking);
         console2.log("Fork-only enable-staking EVMScript bytes");
         console2.logBytes(enableStaking);
-        _stakeKeeper(d, config.human.minStake);
+        _stakeKeeper(d, config.human.minStake, config.automation.minStake);
         checker.check(configPath, d, CheckDisputes.Mode.BeforeAgreementSwitch, policy);
         console2.log("PASS real Honey transfer and verified Keeper stake before the Agreement switch");
 
         vm.createSelectFork(forkUrl, switchBlock);
+        builder = new BuildDisputesCutover();
+        checker = new CheckDisputes();
         _rampParticipants();
         checker.check(configPath, d, CheckDisputes.Mode.BeforeAgreementSwitch, policy);
         BuildDisputesCutover.Verification memory switchVerification =
             builder.readVerification(vm.envString("CUTOVER_VERIFICATION_SWITCH"));
         (bytes memory cutover, BuildDisputesCutover.Action[] memory switchActions) =
             builder.build(config, d, legacy, BuildDisputesCutover.Phase.SwitchAgreement, policy, switchVerification);
-        assertEq(switchActions.length, 10);
+        assertEq(switchActions.length, 11);
         assertEq(switchActions[0].target, d.readinessGuard);
         assertEq(keccak256(cutover), vm.envBytes32("CUTOVER_EXPECTED_SWITCH_HASH"));
         uint256 snapshot = vm.snapshotState();
@@ -266,12 +270,13 @@ contract GnosisDisputesCutoverRehearsal is Test {
         assertTrue(decision.canExecute(voteId));
     }
 
-    function _stakeKeeper(DisputesConfig.Deployment memory d, uint256 amount) private {
+    function _stakeKeeper(DisputesConfig.Deployment memory d, uint256 humanAmount, uint256 automationAmount) private {
         vm.startPrank(keeper);
-        assertTrue(honey.approve(d.core, amount));
-        KlerosCore(payable(d.core)).setStake(1, amount);
+        assertTrue(honey.approve(d.core, humanAmount + automationAmount));
+        KlerosCore(payable(d.core)).setStake(1, humanAmount);
+        KlerosCore(payable(d.core)).setStake(2, automationAmount);
         vm.stopPrank();
-        assertEq(SortitionModule(d.sortition).totalStaked(), amount);
+        assertEq(SortitionModule(d.sortition).totalStaked(), humanAmount + automationAmount);
     }
 
     function _challengeAndResolve(DisputesConfig.Deployment memory d, DisputesConfig.Config memory config) private {

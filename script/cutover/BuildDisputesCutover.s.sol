@@ -68,6 +68,7 @@ contract BuildDisputesCutover is DisputesConfig {
         uint256 blockNumber;
         bytes32 context;
         bool finalized;
+        bytes32 finalizedBlockHash;
         bytes32 outputHash;
         bool passed;
         bytes32 rngRuntimeHash;
@@ -94,6 +95,7 @@ contract BuildDisputesCutover is DisputesConfig {
         v.blockNumber = vm.parseJsonUint(raw, ".blockNumber");
         v.context = vm.parseJsonBytes32(raw, ".context");
         v.finalized = vm.parseJsonBool(raw, ".finalized");
+        v.finalizedBlockHash = vm.parseJsonBytes32(raw, ".finalizedBlockHash");
         v.outputHash = vm.parseJsonBytes32(raw, ".outputHash");
         v.passed = vm.parseJsonBool(raw, ".passed");
         v.rngRuntimeHash = vm.parseJsonBytes32(raw, ".rngRuntimeHash");
@@ -381,7 +383,7 @@ contract BuildDisputesCutover is DisputesConfig {
         DisputesReadiness.Policy memory policy,
         bool enableCashier
     ) private pure returns (Action[] memory actions) {
-        actions = new Action[](10);
+        actions = new Action[](11);
         actions[0] = Action(
             d.readinessGuard,
             abi.encodeCall(
@@ -443,6 +445,14 @@ contract BuildDisputesCutover is DisputesConfig {
             "Authorize OptimisticExecutor on the optimistic arbitrator adapter"
         );
         actions[9] = Action(
+            d.readinessGuard,
+            abi.encodeCall(
+                DisputesReadiness.requireManagerActive,
+                (StakeRegistry(d.stakeRegistry), StakeContext.CONTENT_CHALLENGE, d.contentManager)
+            ),
+            "Confirm ContentChallengeManager is active on StakeRegistry with no pending change"
+        );
+        actions[10] = Action(
             config.agreement.app,
             abi.encodeCall(
                 IDisputesAgreementSettings.changeSetting,
@@ -474,6 +484,7 @@ contract BuildDisputesCutover is DisputesConfig {
                 verification.blockNumber,
                 verification.context,
                 verification.finalized,
+                verification.finalizedBlockHash,
                 verification.passed,
                 verification.rngRuntimeHash,
                 verification.startNonce
@@ -481,8 +492,8 @@ contract BuildDisputesCutover is DisputesConfig {
         );
         if (
             !verification.passed || verification.context != expectedContext || verification.outputHash != expectedOutput
-                || verification.blockHash == bytes32(0) || verification.rngRuntimeHash == bytes32(0)
-                || verification.rngRuntimeHash != c.rng.codehash
+                || verification.blockHash == bytes32(0) || verification.finalizedBlockHash == bytes32(0)
+                || verification.rngRuntimeHash == bytes32(0) || verification.rngRuntimeHash != c.rng.codehash
         ) {
             revert CutoverCheckFailed("Missing or mismatched deployment verification");
         }
@@ -616,7 +627,6 @@ contract BuildDisputesCutover is DisputesConfig {
             if (
                 address(core.pinakion()) != address(0) || address(sortition.stakeWeightStrategy()) != address(0)
                     || sortition.stakingStarted() || sortition.totalStaked() != 0 || rng.consumer() != address(0)
-                    || ledger.depositsStarted()
             ) revert CutoverCheckFailed("Fresh unconfigured deployment");
         } else {
             if (

@@ -44,6 +44,7 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
     uint256 public depositorCount;
 
     mapping(bytes32 context => address manager) public contextManager;
+    mapping(bytes32 context => bool) private _managerInitialized;
     mapping(bytes32 context => ManagerChange) public pendingManager;
     mapping(address => bool) public depositors;
     mapping(address account => mapping(bytes32 context => mapping(address manager => uint256))) public managerAllowance;
@@ -89,8 +90,11 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
 
     function setManager(bytes32 context, address manager) external onlyOwner nonReentrant {
         if (manager != address(0) && manager.code.length == 0) revert InvalidManager();
-        if (!depositsStarted && contextManager[context] == address(0)) {
-            _setManager(context, manager);
+        if (!_managerInitialized[context] && contextManager[context] == address(0)) {
+            if (manager != address(0)) {
+                _managerInitialized[context] = true;
+                _setManager(context, manager);
+            }
         } else {
             uint64 availableAt = uint64(block.timestamp) + MANAGER_CHANGE_DELAY;
             if (pendingManager[context].availableAt == 0) ++pendingManagerCount;

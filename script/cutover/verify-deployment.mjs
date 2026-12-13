@@ -501,10 +501,16 @@ export async function verifyDeployment({
   ]);
   requireThat(BigInt(chainId) === BigInt(config.chainId), 'Chain ID mismatch');
   requireThat(
-    latestBlock && typeof latestBlock === 'object' && typeof latestBlock.number === 'string' && QUANTITY.test(latestBlock.number),
+    latestBlock && typeof latestBlock === 'object'
+      && typeof latestBlock.number === 'string' && QUANTITY.test(latestBlock.number)
+      && (latestBlock.hash === undefined || (typeof latestBlock.hash === 'string' && HASH.test(latestBlock.hash))),
     'Could not read latest block',
   );
-  requireThat(through <= BigInt(latestBlock.number), 'End block exceeds latest chain height');
+  const latestBlockNumber = BigInt(latestBlock.number);
+  const latestBlockHash = typeof latestBlock.hash === 'string' ? lower(latestBlock.hash) : null;
+  requireThat(through <= latestBlockNumber, 'End block exceeds latest chain height');
+  let finalizedBlockNumber = null;
+  let finalizedBlockHash = '0x' + '00'.repeat(32);
   if (requireFinalized) {
     const finalizedBlock = finalizedResp[0];
     requireThat(
@@ -513,10 +519,28 @@ export async function verifyDeployment({
         && typeof finalizedBlock.hash === 'string' && HASH.test(finalizedBlock.hash),
       'Missing or malformed finalized block',
     );
-    requireThat(through <= BigInt(finalizedBlock.number), 'Choose a pinned finalized block');
+    finalizedBlockNumber = BigInt(finalizedBlock.number);
+    finalizedBlockHash = lower(finalizedBlock.hash);
+    requireThat(finalizedBlockNumber <= latestBlockNumber, 'Inconsistent finalized block height exceeds latest');
+    if (finalizedBlockNumber === latestBlockNumber && latestBlockHash) {
+      requireThat(finalizedBlockHash === latestBlockHash, 'Finalized block hash differs from latest block hash');
+    }
+    requireThat(through <= finalizedBlockNumber, 'Choose a pinned finalized block');
   }
   const [anchor] = await rpc([['eth_getBlockByNumber', [quantity(through), false]]]);
-  requireThat(anchor?.hash && BigInt(anchor.number) === through, 'Could not read pinned end block');
+  requireThat(
+    anchor && typeof anchor === 'object'
+      && typeof anchor.number === 'string' && QUANTITY.test(anchor.number)
+      && typeof anchor.hash === 'string' && HASH.test(anchor.hash)
+      && BigInt(anchor.number) === through,
+    'Could not read pinned end block',
+  );
+  if (latestBlockNumber === through && latestBlockHash) {
+    requireThat(lower(anchor.hash) === latestBlockHash, 'Pinned block hash differs from latest block hash');
+  }
+  if (requireFinalized && finalizedBlockNumber === through) {
+    requireThat(lower(anchor.hash) === finalizedBlockHash, 'Pinned block hash differs from finalized block hash');
+  }
 
   // 1. Verify deployment transactions: consecutive from startNonce, from deployer, succeeded, CREATE addresses match.
   const creationNames = expectedCreations(optimistic);
@@ -819,9 +843,37 @@ export async function verifyDeployment({
     }
   }
 
-  // Re-verify pinned block anchor has not changed.
-  const [finalAnchor] = await rpc([['eth_getBlockByNumber', [quantity(through), false]]]);
-  requireThat(lower(finalAnchor?.hash) === lower(anchor.hash), 'Pinned block changed during verification');
+  // Re-verify pinned block anchor and finalized header consistency have not changed.
+  const [finalAnchor, ...recheckFinalized] = await rpc([
+    ['eth_getBlockByNumber', [quantity(through), false]],
+    ...(requireFinalized ? [['eth_getBlockByNumber', ['finalized', false]]] : []),
+  ]);
+  requireThat(
+    finalAnchor && typeof finalAnchor === 'object'
+      && typeof finalAnchor.number === 'string' && QUANTITY.test(finalAnchor.number)
+      && typeof finalAnchor.hash === 'string' && HASH.test(finalAnchor.hash)
+      && BigInt(finalAnchor.number) === through
+      && lower(finalAnchor.hash) === lower(anchor.hash),
+    'Pinned block changed during verification',
+  );
+  if (requireFinalized) {
+    const endFinalized = recheckFinalized[0];
+    requireThat(
+      endFinalized && typeof endFinalized === 'object'
+        && typeof endFinalized.number === 'string' && QUANTITY.test(endFinalized.number)
+        && typeof endFinalized.hash === 'string' && HASH.test(endFinalized.hash)
+        && BigInt(endFinalized.number) >= through,
+      'Missing or malformed finalized block',
+    );
+    const endFinalizedNumber = BigInt(endFinalized.number);
+    const endFinalizedHash = lower(endFinalized.hash);
+    if (endFinalizedNumber === through) {
+      requireThat(endFinalizedHash === lower(anchor.hash), 'Pinned block hash differs from finalized block hash');
+    }
+    if (endFinalizedNumber === finalizedBlockNumber) {
+      requireThat(endFinalizedHash === finalizedBlockHash, 'Finalized block hash changed during verification');
+    }
+  }
 
   const blockHash = lower(anchor.hash);
   const context = contextHash(config, legacy, d, policy, nonceStart, mode);
@@ -831,11 +883,12 @@ export async function verifyDeployment({
     'keccak',
     cast(
       'abi-encode',
-      'record(bytes32,uint256,bytes32,bool,bool,bytes32,uint256)',
+      'record(bytes32,uint256,bytes32,bool,bytes32,bool,bytes32,uint256)',
       blockHash,
       String(through),
       context,
       String(finalized),
+      finalizedBlockHash,
       'true',
       rngRuntimeHash,
       String(nonceStart),
@@ -877,6 +930,7 @@ export async function verifyDeployment({
     blockNumber: through.toString(),
     context,
     finalized,
+    finalizedBlockHash,
     outputHash,
     passed,
     rngRuntimeHash,

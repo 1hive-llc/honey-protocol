@@ -51,20 +51,25 @@ function reviewPhase(phase, verificationFile, blockNumber) {
   return { script: match[1], hash: match[2].toLowerCase() };
 }
 
+let submitterReady = false;
 async function executeVoteOnAnvil(script) {
   const submitter = actor('Fork-only rehearsal submitter');
   await node.unlock(submitter);
   await node.unlock(CUTOVER_POOL);
-  const [, req] = JSON.parse(cast(['abi-decode', '--json', 'f()(bool,uint256)',
-    await node.call('eth_call', { to: CUTOVER_AGREEMENT, data: cast(['calldata', 'getDisputableInfo(address)', CUTOVER_DECISION]) }, 'latest')]));
-  const [,, submitterAmount] = JSON.parse(cast(['abi-decode', '--json', 'f()(address,uint64,uint256,uint256)',
-    await node.call('eth_call', { to: CUTOVER_AGREEMENT, data: cast(['calldata', 'getCollateralRequirement(address,uint256)', CUTOVER_DECISION, String(req)]) }, 'latest')]));
-  const staking = process.env.CUTOVER_STAKING;
-  node.send(CUTOVER_POOL, [CUTOVER_HONEY, 'transfer(address,uint256)', submitter, String(BigInt(submitterAmount) * 2n)]);
-  node.send(submitter, [CUTOVER_HONEY, 'approve(address,uint256)', staking, String(submitterAmount)]);
-  node.send(submitter, [staking, 'stake(uint256,bytes)', String(submitterAmount), '0x']);
-  node.send(submitter, [staking, 'allowManager(address,uint256,bytes)', CUTOVER_AGREEMENT, String(submitterAmount), '0x']);
-  node.send(submitter, [CUTOVER_AGREEMENT, 'sign(uint256)', String(id)]);
+  if (!submitterReady) {
+    const [, req] = JSON.parse(cast(['abi-decode', '--json', 'f()(bool,uint256)',
+      await node.call('eth_call', { to: CUTOVER_AGREEMENT, data: cast(['calldata', 'getDisputableInfo(address)', CUTOVER_DECISION]) }, 'latest')]));
+    const [,, submitterAmount] = JSON.parse(cast(['abi-decode', '--json', 'f()(address,uint64,uint256,uint256)',
+      await node.call('eth_call', { to: CUTOVER_AGREEMENT, data: cast(['calldata', 'getCollateralRequirement(address,uint256)', CUTOVER_DECISION, String(req)]) }, 'latest')]));
+    const staking = process.env.CUTOVER_STAKING;
+    const totalCollateral = String(BigInt(submitterAmount) * 3n);
+    node.send(CUTOVER_POOL, [CUTOVER_HONEY, 'transfer(address,uint256)', submitter, totalCollateral]);
+    node.send(submitter, [CUTOVER_HONEY, 'approve(address,uint256)', staking, totalCollateral]);
+    node.send(submitter, [staking, 'stake(uint256,bytes)', totalCollateral, '0x']);
+    node.send(submitter, [staking, 'allowManager(address,uint256,bytes)', CUTOVER_AGREEMENT, totalCollateral, '0x']);
+    node.send(submitter, [CUTOVER_AGREEMENT, 'sign(uint256)', String(id)]);
+    submitterReady = true;
+  }
   const voteId = node.read([CUTOVER_DECISION, 'votesLength()(uint256)']).split(' ')[0];
   node.send(submitter, [CUTOVER_DECISION, 'newVote(bytes,bytes)', script, '0x466f726b']);
   node.send(CUTOVER_POOL, [CUTOVER_DECISION, 'vote(uint256,bool)', voteId, 'true']);
@@ -96,9 +101,11 @@ const enableReview = reviewPhase('enable-staking', enableVerificationFile, enabl
 await executeVoteOnAnvil(enableReview.script);
 await node.unlock(keeper);
 await node.unlock(CUTOVER_POOL);
-node.send(CUTOVER_POOL, [CUTOVER_HONEY, 'transfer(address,uint256)', keeper, String(config.human.minStake)]);
-node.send(keeper, [CUTOVER_HONEY, 'approve(address,uint256)', deployment.addresses.core, String(config.human.minStake)]);
+const totalKeeperStake = BigInt(config.human.minStake) + BigInt(config.automation.minStake);
+node.send(CUTOVER_POOL, [CUTOVER_HONEY, 'transfer(address,uint256)', keeper, String(totalKeeperStake)]);
+node.send(keeper, [CUTOVER_HONEY, 'approve(address,uint256)', deployment.addresses.core, String(totalKeeperStake)]);
 node.send(keeper, [deployment.addresses.core, 'setStake(uint96,uint256)', '1', String(config.human.minStake)]);
+node.send(keeper, [deployment.addresses.core, 'setStake(uint96,uint256)', '2', String(config.automation.minStake)]);
 const switchVerificationFile = resolve(directory, 'verification-switch.json');
 const switchVerification = await deployment.verify('before-agreement-switch');
 writeJson(switchVerificationFile, switchVerification);

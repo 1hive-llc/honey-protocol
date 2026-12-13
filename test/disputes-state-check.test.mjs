@@ -226,6 +226,7 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
     });
     const baseReport = await examine((_m, _p, v) => v);
     assert.equal(baseReport.finalized, true);
+    assert.equal(baseReport.finalizedBlockHash, fin.hash.toLowerCase());
 
     // Changing Automation policy, executor metadata or legacy inputs must change context and outputHash.
     const changedConfig = structuredClone(config);
@@ -253,10 +254,21 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
       examine((m, p, v) => (m === 'eth_getBlockByNumber' && p[0] === 'finalized' ? { ...v, number: '0x0' } : v)),
       /Choose a pinned finalized block/,
     );
+    // Reject conflicting finalized and pinned hashes at the same height, and finalized height above latest.
+    await assert.rejects(
+      examine((m, p, v) => (m === 'eth_getBlockByNumber' && p[0] === 'finalized' ? { ...v, hash: '0x' + 'aa'.repeat(32) } : v)),
+      /Pinned block hash differs from finalized block hash|Finalized block hash differs from latest block hash/,
+    );
+    await assert.rejects(
+      examine((m, p, v) => (m === 'eth_getBlockByNumber' && p[0] === 'finalized'
+        ? { ...v, number: '0x' + (height + 5n).toString(16) } : v)),
+      /Inconsistent finalized block height exceeds latest/,
+    );
 
     // Test-mode report records finalized: false.
     const unfinalizedReport = await examine((_m, _p, v) => v, config, legacy, false);
     assert.equal(unfinalizedReport.finalized, false);
+    assert.equal(unfinalizedReport.finalizedBlockHash, '0x' + '00'.repeat(32));
   });
 
   await t.test('verifier rejects padded implementation and proxy runtime bytecode', async () => {
@@ -460,7 +472,7 @@ test('verifies DAO-owned deployment state and rejects every deployer privileged 
       'Expected ContentChallengeManager.openChallenge to revert before vote 3',
     );
     await assert.rejects(
-      node.call('eth_call', { from: member, to: d.optimisticAdapter, data: calldata('createDispute(uint256,bytes,address,uint256)', '2', '0x', member, '0') }, 'latest'),
+      node.call('eth_call', { from: member, to: d.optimisticAdapter, data: calldata('createDispute(uint8,bytes,address,uint256)', '2', '0x', member, '0') }, 'latest'),
       'Expected KlerosOptimisticArbitratorAdapter.createDispute to revert before vote 3',
     );
     await assert.rejects(

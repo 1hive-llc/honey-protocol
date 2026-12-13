@@ -287,6 +287,60 @@ contract StakeRegistryTest is Test {
         assertEq(registry.contextManager(StakeContext.REGISTRY_RESPONSE_BOND), address(0));
     }
 
+    function testInitialManagerInstallsImmediatelyAfterDepositsAndReplacementKeepsDelay() public {
+        StakeRegistry fresh = new StakeRegistry(token, owner);
+        token.mint(user, 50 ether);
+        vm.startPrank(user);
+        token.approve(address(fresh), 50 ether);
+        fresh.deposit(20 ether);
+        fresh.withdraw(20 ether);
+        vm.stopPrank();
+        assertTrue(fresh.depositsStarted());
+        assertEq(fresh.totalDeposited(), 0);
+
+        // First manager for a context installs immediately even after prior deposits and withdrawal.
+        vm.prank(owner);
+        fresh.setManager(StakeContext.CONTENT_CHALLENGE, manager);
+        assertEq(fresh.contextManager(StakeContext.CONTENT_CHALLENGE), manager);
+        assertEq(fresh.pendingManagerCount(), 0);
+        assertEq(fresh.managerContextCount(), 1);
+
+        // First manager for another context also installs immediately with active deposits on the ledger.
+        vm.prank(user);
+        fresh.deposit(10 ether);
+        vm.prank(owner);
+        fresh.setManager(StakeContext.IDENTITY_BOND, manager);
+        assertEq(fresh.contextManager(StakeContext.IDENTITY_BOND), manager);
+        assertEq(fresh.pendingManagerCount(), 0);
+        assertEq(fresh.managerContextCount(), 2);
+
+        // Any later replacement keeps the 2-day delay.
+        address replacement = address(new RegistryModuleFixture());
+        vm.prank(owner);
+        fresh.setManager(StakeContext.CONTENT_CHALLENGE, replacement);
+        assertEq(fresh.contextManager(StakeContext.CONTENT_CHALLENGE), manager);
+        assertEq(fresh.pendingManagerCount(), 1);
+        vm.expectRevert(StakeRegistry.ManagerChangeNotReady.selector);
+        fresh.activateManager(StakeContext.CONTENT_CHALLENGE);
+        vm.warp(block.timestamp + fresh.MANAGER_CHANGE_DELAY());
+        fresh.activateManager(StakeContext.CONTENT_CHALLENGE);
+        assertEq(fresh.contextManager(StakeContext.CONTENT_CHALLENGE), replacement);
+        assertEq(fresh.pendingManagerCount(), 0);
+
+        // Removing and re-installing a previously initialized context also keeps the delay.
+        vm.prank(owner);
+        fresh.setManager(StakeContext.CONTENT_CHALLENGE, address(0));
+        assertEq(fresh.pendingManagerCount(), 1);
+        vm.warp(block.timestamp + fresh.MANAGER_CHANGE_DELAY());
+        fresh.activateManager(StakeContext.CONTENT_CHALLENGE);
+        assertEq(fresh.contextManager(StakeContext.CONTENT_CHALLENGE), address(0));
+
+        vm.prank(owner);
+        fresh.setManager(StakeContext.CONTENT_CHALLENGE, manager);
+        assertEq(fresh.contextManager(StakeContext.CONTENT_CHALLENGE), address(0));
+        assertEq(fresh.pendingManagerCount(), 1);
+    }
+
     function testManagerChangeKeepsOldLocksWithTheirCreator() public {
         _deposit(user, 30 ether);
         vm.prank(manager);
