@@ -81,7 +81,8 @@ const block = (number = 'latest', full = false) => call('eth_getBlockByNumber', 
 const number = (b) => Number(BigInt(b.number));
 const latest = async () => number(await block());
 const timestamp = async () => Number(BigInt((await block()).timestamp));
-const nonce = async (who, tag = 'latest') => Number(BigInt(await call('eth_getTransactionCount', who, tag)));
+const nonce = async (who, tag = 'latest') => BigInt(await call('eth_getTransactionCount', who, tag));
+const compareBigInt = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const calldata = (sig, ...args) => cast('calldata', sig, ...args.map(String));
 const read = async (to, sig, args, types) =>
   JSON.parse(cast('abi-decode', '--json', 'f()(' + types + ')',
@@ -150,17 +151,18 @@ async function settle(entry) {
       }
       const known = await call('eth_getTransactionByHash', entry.hash);
       const mined = await nonce(entry.envelope.from);
-      if (!known && mined > entry.envelope.nonce) {
+      const plannedNonce = BigInt(entry.envelope.nonce);
+      if (!known && mined > plannedNonce) {
         delete entry.hash;
         save();
         continue;
       }
-      if (!known && await nonce(entry.envelope.from, 'pending') === entry.envelope.nonce) {
+      if (!known && await nonce(entry.envelope.from, 'pending') === plannedNonce) {
         delete entry.hash;
         save();
         return null;
       }
-    } else if (await nonce(entry.envelope.from) > entry.envelope.nonce) {
+    } else if (await nonce(entry.envelope.from) > BigInt(entry.envelope.nonce)) {
       // Recover a send that reached the node before its response was journaled.
       const tip = await latest();
       for (let i = entry.start; i <= tip; ++i) {
@@ -175,7 +177,7 @@ async function settle(entry) {
       }
       assert(entry.hash, 'Could not locate the transaction at the planned nonce');
       continue;
-    } else if (await nonce(entry.envelope.from, 'pending') === entry.envelope.nonce) {
+    } else if (await nonce(entry.envelope.from, 'pending') === BigInt(entry.envelope.nonce)) {
       return null;
     }
     console.log('Awaiting receipt at nonce ' + entry.envelope.nonce + ' from ' + entry.envelope.from);
@@ -187,7 +189,8 @@ async function send(id, summary, signer, target, data, plan = {}) {
   let entry = journal.transactions[id];
   if (entry) {
     assert.deepEqual(entry.envelope, { from: signer.address, to: target?.toLowerCase() ?? null,
-      data: data.toLowerCase(), value: hex(plan.value ?? 0), nonce: plan.nonce ?? entry.envelope.nonce });
+      data: data.toLowerCase(), value: hex(plan.value ?? 0),
+      nonce: plan.nonce !== undefined ? BigInt(plan.nonce).toString() : String(entry.envelope.nonce) });
     if (entry.receipt) {
       const current = await call('eth_getTransactionReceipt', entry.hash);
       assert(current?.blockHash === entry.receipt.blockHash && current.status === '0x1', 'A completed transaction left the chain');
@@ -202,21 +205,22 @@ async function send(id, summary, signer, target, data, plan = {}) {
   } else {
     const next = await nonce(signer.address, 'pending');
     assert.equal(next, await nonce(signer.address), 'Wait for the signer’s pending transactions first');
-    if (plan.nonce !== undefined) assert.equal(plan.nonce, next, 'Signer nonce differs from the deployment plan');
+    if (plan.nonce !== undefined) assert.equal(BigInt(plan.nonce), next, 'Signer nonce differs from the deployment plan');
     entry = { start: await latest(), envelope: {
-      from: signer.address, to: target?.toLowerCase() ?? null, data: data.toLowerCase(), value: hex(plan.value ?? 0), nonce: next,
+      from: signer.address, to: target?.toLowerCase() ?? null, data: data.toLowerCase(), value: hex(plan.value ?? 0), nonce: next.toString(),
     } };
     journal.transactions[id] = entry;
     save();
   }
-  const { nonce: txNonce, to, value, from } = entry.envelope;
+  const { nonce: txNonceRaw, to, value, from } = entry.envelope;
+  const txNonce = BigInt(txNonceRaw);
   const request = { from, value, data: entry.envelope.data, ...(to ? { to } : {}) };
   const estimated = BigInt(await call('eth_estimateGas', request, 'latest'));
   const limit = BigInt((await block()).gasLimit);
   assert(estimated <= limit, 'Estimated gas exceeds the chain block limit');
   const padded = estimated * 12n / 10n;
   const gas = padded < limit ? padded : limit;
-  const pot = to ?? ('contract creation at ' + cast('compute-address', from, '--nonce', String(txNonce)).split(/\s+/).at(-1));
+  const pot = to ?? ('contract creation at ' + cast('compute-address', from, '--nonce', txNonce.toString()).split(/\s+/).at(-1));
   console.log(summary);
   console.log('  Signer ' + signer.alias + ' (' + from + ')');
   console.log('  Destination ' + pot + ' | Value ' + BigInt(value) + ' wei xDAI'
@@ -227,7 +231,7 @@ async function send(id, summary, signer, target, data, plan = {}) {
     entry.hash = await call('eth_sendTransaction', { ...request, gas: hex(gas), nonce: hex(txNonce) });
   } else {
     const args = ['send', '--async', '--rpc-url', endpoint, '--account', signer.alias, '--from', from,
-      '--nonce', String(txNonce), '--value', value, '--gas-limit', String(gas)];
+      '--nonce', txNonce.toString(), '--value', value, '--gas-limit', String(gas)];
     entry.hash = cast(...args, ...(to ? ['--data', entry.envelope.data, to] : ['--create', entry.envelope.data]));
   }
   assert(/^0x[0-9a-f]{64}$/i.test(entry.hash), 'Expected RPC transaction hash');
@@ -251,12 +255,12 @@ function forge(script, at, env, args = []) {
     '--rpc-timeout', '120', '--no-storage-caching', '--compute-units-per-second', '100', '-vv', ...args], env);
 }
 const manifest = (folder, script) => file(folder + '/' + script + '.s.sol/100/dry-run/run-latest.json');
-const sorted = (plan) => [...plan.transactions].sort((a, b) => Number(BigInt(a.transaction.nonce) - BigInt(b.transaction.nonce)));
+const sorted = (plan) => [...plan.transactions].sort((a, b) => compareBigInt(BigInt(a.transaction.nonce), BigInt(b.transaction.nonce)));
 async function deploy(id, item, signer, name = item.contractName) {
   const tx = item.transaction;
   assert.equal(tx.from.toLowerCase(), signer.address);
   const receipt = await send(id, 'Deploy ' + name, signer, tx.to, tx.input ?? tx.data, {
-    nonce: Number(BigInt(tx.nonce)), value: tx.value,
+    nonce: BigInt(tx.nonce).toString(), value: tx.value,
   });
   if (!tx.to) assert.equal(receipt.contractAddress.toLowerCase(), item.contractAddress.toLowerCase(), 'Unexpected deployment address');
   return receipt;
@@ -277,9 +281,11 @@ const paths = {
 const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
 const checkerScript = 'script/CheckDisputes.s.sol:CheckDisputes';
 const deployScript = 'script/DeployDisputes.s.sol:DeployDisputes';
-const verifyCommand = (rpcUrl, mode, at, out) => command(
+const builderScript = 'script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover';
+const verifyCommand = (rpcUrl, mode, at, out, bindingsOut) => command(
   'node', 'script/cutover/verify-deployment.mjs',
   '--config', paths.DISPUTES_CONFIG,
+  '--legacy', paths.CUTOVER_LEGACY_CONFIG,
   '--addresses', paths.DISPUTES_ADDRESSES,
   '--policy', paths.CUTOVER_READINESS_CONFIG,
   '--deployer', deployer.address,
@@ -288,9 +294,15 @@ const verifyCommand = (rpcUrl, mode, at, out) => command(
   '--block', String(at),
   '--mode', mode,
   '--rpc-url', rpcUrl,
+  ...(bindingsOut ? ['--proxy-bindings', bindingsOut] : []),
 ) + ' > ' + sh(out);
 const checkCommand = (rpcUrl, mode, at, log) => command('env', 'DISPUTES_CHECK_MODE=' + mode, 'forge', 'script',
   checkerScript, '--rpc-url', rpcUrl, '--fork-block-number', at, '--no-storage-caching', '-vv') + ' > ' + sh(log);
+const reviewBuildCommand = (rpcUrl, phase, verification, at, log) => command(
+  'env', 'CUTOVER_PHASE=' + phase, 'CUTOVER_VERIFICATION=' + verification,
+  'forge', 'script', builderScript, '--sig', 'review()',
+  '--rpc-url', rpcUrl, '--fork-block-number', at, '--no-storage-caching', '-vv',
+) + ' > ' + sh(log);
 function checked(log) {
   const output = readFileSync(log, 'utf8');
   assert(output.includes('Script ran successfully.') && output.includes('| Check | Result |') && !output.includes('| FAIL |'),
@@ -302,7 +314,14 @@ function verified(primary, secondary, at) {
   assert.equal(firstText, secondText, 'Verifier output differed between primary and second RPC');
   const report = JSON.parse(firstText);
   assert.equal(report.passed, true, 'Verifier did not pass: ' + primary);
-  assert.equal(report.blockNumber, at, 'Verifier block height mismatch: ' + primary);
+  assert.equal(report.finalized, true, 'Verifier must use a finalized block: ' + primary);
+  assert.equal(BigInt(report.blockNumber), BigInt(at), 'Verifier block height mismatch: ' + primary);
+  assert.equal(BigInt(report.startNonce), BigInt(journal.deployStartNonce), 'Verifier starting nonce mismatch: ' + primary);
+}
+function parseBuiltScript(output) {
+  const match = output.match(/^\s*EVMScript\s*\n\s*(0x[0-9a-f]+)\s*\n\s*EVMScript hash\s*\n\s*(0x[0-9a-f]{64})/mi);
+  assert(match && cast('keccak', match[1]).toLowerCase() === match[2].toLowerCase(), 'Invalid EVMScript builder output');
+  return { script: match[1], hash: match[2].toLowerCase() };
 }
 
 async function reviewVote(label, mode, phase, expectedScript) {
@@ -312,27 +331,37 @@ async function reviewVote(label, mode, phase, expectedScript) {
   const secondVerification = file(base + '-second-rpc-verification.json');
   const checks = file(base + '-checker.log');
   const secondChecks = file(base + '-second-rpc-checker.log');
+  const reviewLog = file(base + '-reviewer-builder.log');
+  const bindingsOut = mode === 'pre-setup' ? file('proxy-bindings.json') : undefined;
   const commands = [
     'set -e',
     ...exportsFor(paths),
-    verifyCommand(endpoint, mode, at, verification),
+    verifyCommand(endpoint, mode, at, verification, bindingsOut),
     verifyCommand(second, mode, at, secondVerification),
     command('cmp', verification, secondVerification),
     checkCommand(endpoint, mode, at, checks),
     checkCommand(second, mode, at, secondChecks),
+    ...(!expectedScript ? [reviewBuildCommand(endpoint, phase, verification, at, reviewLog)] : []),
   ];
   reviewer(label, commands);
   verified(verification, secondVerification, at);
   checked(checks);
   checked(secondChecks);
-  const env = { ...paths, CUTOVER_PHASE: phase, CUTOVER_VERIFICATION: verification };
-  if (expectedScript) env.CUTOVER_EXPECTED_SCRIPT_HASH = cast('keccak', expectedScript).toLowerCase();
-  const result = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover', at, env);
+  const expectedHash = expectedScript
+    ? cast('keccak', expectedScript).toLowerCase()
+    : parseBuiltScript(readFileSync(reviewLog, 'utf8')).hash;
+  const env = {
+    ...paths,
+    CUTOVER_PHASE: phase,
+    CUTOVER_VERIFICATION: verification,
+    CUTOVER_EXPECTED_SCRIPT_HASH: expectedHash,
+  };
+  const result = forge(builderScript, at, env);
   writeFileSync(file(base + '-builder.log'), result + '\n');
-  const match = result.match(/^\s*EVMScript\s*\n\s*(0x[0-9a-f]+)\s*\n\s*EVMScript hash\s*\n\s*(0x[0-9a-f]{64})/mi);
-  assert(match && cast('keccak', match[1]).toLowerCase() === match[2].toLowerCase(), 'Invalid EVMScript builder output');
+  const built = parseBuiltScript(result);
+  assert.equal(built.hash, expectedHash, 'Built EVMScript hash differs from expected hash');
   console.log('Reviewed calls for ' + label + '\n' + result.split('== Logs ==').at(-1).trim());
-  return match[1];
+  return built.script;
 }
 
 const withLog = (receipt, target, event) => {
@@ -382,7 +411,7 @@ async function main() {
   const keys = expectedCreations(config.identity.useOptimisticIdentityRegistry);
   const entries = sorted(readJson(ownPlan));
   if (journal.deployStartNonce === undefined) {
-    journal.deployStartNonce = Number(BigInt(entries[0].transaction.nonce));
+    journal.deployStartNonce = BigInt(entries[0].transaction.nonce).toString();
     save();
   }
   const proxyNames = { core: 'Disputes core proxy', sortition: 'sortition proxy', disputeKit: 'Classic dispute kit proxy' };
@@ -429,7 +458,7 @@ async function main() {
       voter, decision, 'executeVote(uint256,bytes)', id, script);
     await waitFor('vote ' + n + ' finality', async () => (await pinned()) >= Number(BigInt(execution.blockNumber)));
   }
-  await vote(1, 'setup', 'pre-setup', 'Configure Disputes, authorize randomness, and enroll both Keepers while staking stays paused');
+  await vote(1, 'setup', 'pre-setup', 'Configure Disputes, authorize randomness, and enroll both Keepers while staking stays paused and intake stays closed');
   await vote(2, 'enable-staking', 'pre-cutover', 'Enable Disputes staking');
   await transact('keeper-funds', 'Send 3 TESTHNY to the second Keeper', voter, token, 'transfer(address,uint256)', keeper.address, ether(3));
   const stake = '100000000000000000';
@@ -439,7 +468,7 @@ async function main() {
   }
   const latestStake = journal.transactions['stake-' + keeper.address].receipt;
   await waitFor('Keeper stake finality', async () => (await pinned()) >= Number(BigInt(latestStake.blockNumber)));
-  await vote(3, 'switch-agreement', 'before-agreement-switch', 'Check Keeper readiness and switch new Agreement actions to Disputes');
+  await vote(3, 'switch-agreement', 'before-agreement-switch', 'Check Keeper readiness, open case intake, and switch new Agreement actions to Disputes');
   if (!journal.review.postCutover) {
     const at = await pinned();
     const verification = file('post-cutover-verification.json');

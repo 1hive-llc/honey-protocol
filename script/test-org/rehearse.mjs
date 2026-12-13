@@ -133,7 +133,7 @@ for (const entry of ordered) if (!entry.transaction.to) stack[names.shift()] = e
 assert.equal(names.length, 0);
 assert.equal(Object.keys(stack).length, 19);
 writeJson(addressesFile, stack);
-const startNonce = Number(BigInt(ordered[0].transaction.nonce));
+const startNonce = BigInt(ordered[0].transaction.nonce);
 const broadcast = { transactions: [], receipts: [] };
 for (const { transaction } of ordered) {
   const receipt = await submitEnvelope(transaction, 12_000_000);
@@ -144,10 +144,15 @@ const deployTxHashes = broadcast.transactions.map((entry) => entry.hash);
 record('stack-broadcast', broadcast);
 record('stack-addresses', stack);
 
+const finalizedHeight = async () => {
+  await node.call('anvil_mine', '0x2');
+  return BigInt((await node.call('eth_getBlockByNumber', 'finalized', false)).number);
+};
 const verifyAt = async (label, block, mode) => {
   const report = await verifyDeployment({
     rpc: rpcReader(endpoint),
     config,
+    legacy,
     addresses: stack,
     policy,
     deployer,
@@ -155,7 +160,7 @@ const verifyAt = async (label, block, mode) => {
     txHashes: deployTxHashes,
     endBlock: block,
     mode,
-    requireFinalized: false,
+    requireFinalized: true,
   });
   const path = resolve(directory, label + '-verification.json');
   writeJson(path, report);
@@ -163,7 +168,7 @@ const verifyAt = async (label, block, mode) => {
 };
 const checker = (label, block, mode) => forge('script/CheckDisputes.s.sol:CheckDisputes',
   label + '-checker', block, { ...vars, DISPUTES_CHECK_MODE: mode });
-const initialized = await height();
+const initialized = await finalizedHeight();
 await verifyAt('deployment', initialized, 'pre-setup');
 checker('deployment', initialized, 'pre-setup');
 console.log('PASS actual DAO-owned Disputes deploy, provenance verification, and pre-setup state check');
@@ -177,15 +182,23 @@ await send(voter, agreement, 'sign(uint256)', '1');
 const votes = [];
 async function runVote(phase, mode) {
   stage = phase;
-  const block = await height();
+  const block = await finalizedHeight();
   const verification = await verifyAt(phase, block, mode);
   checker(phase, block, mode);
-  const text = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
-    phase + '-builder', block, { ...vars, CUTOVER_PHASE: phase, CUTOVER_VERIFICATION: verification });
-  const match = text.match(/^\s*EVMScript\s*\r?\n\s*(0x[0-9a-f]+)\s*\r?\n\s*EVMScript hash\s*\r?\n\s*(0x[0-9a-f]{64})/mi);
+  const reviewText = forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+    phase + '-review-builder', block, { ...vars, CUTOVER_PHASE: phase, CUTOVER_VERIFICATION: verification },
+    ['--sig', 'review()']);
+  const match = reviewText.match(/^\s*EVMScript\s*\r?\n\s*(0x[0-9a-f]+)\s*\r?\n\s*EVMScript hash\s*\r?\n\s*(0x[0-9a-f]{64})/mi);
   assert(match, 'Builder did not emit a CallsScript for ' + phase);
   const [, script, hash] = match;
   assert.equal(cast(['keccak', script]).toLowerCase(), hash.toLowerCase());
+  forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
+    phase + '-builder', block, {
+      ...vars,
+      CUTOVER_PHASE: phase,
+      CUTOVER_VERIFICATION: verification,
+      CUTOVER_EXPECTED_SCRIPT_HASH: hash.toLowerCase(),
+    });
   const id = String(await first(decision, 'votesLength()'));
   await send(voter, decision, 'newVote(bytes,bytes)', script, bytes('Test org rehearsal ' + phase));
   const details = await read(decision, 'getVote(uint256)', [id], voteTypes);
@@ -195,7 +208,7 @@ async function runVote(phase, mode) {
   await warp(Number(settings[0]) + Number(settings[5]) + Number(settings[6]) + 1);
   assert.equal(await first(decision, 'canExecute(uint256)', [id], 'bool'), true);
   // Recheck the real fork state and provenance immediately before execution, just as the reviewer will.
-  const executionBlock = await height();
+  const executionBlock = await finalizedHeight();
   const execVerification = await verifyAt(phase + '-execution', executionBlock, mode);
   checker(phase + '-execution', executionBlock, mode);
   forge('script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover',
