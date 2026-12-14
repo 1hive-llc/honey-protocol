@@ -15,7 +15,8 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         Pending,
         Challenged,
         Verified,
-        Rejected
+        Rejected,
+        NoDecision
     }
 
     enum MemberChallengeStatus {
@@ -23,7 +24,8 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         PendingResponse,
         Disputed,
         MemberWon,
-        ChallengerWon
+        ChallengerWon,
+        NoDecision
     }
 
     struct Application {
@@ -68,6 +70,8 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
     error InvalidRuling();
     error ExitWindowOpen();
     error ActiveChallenge();
+    error ChallengedIdentityOnly();
+    error ArbitrationFeeExceedsBonds();
 
     IStakeRegistry public immutable stakeRegistry;
     IOptimisticArbitrator public immutable arbitrator;
@@ -89,6 +93,9 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
     mapping(uint256 => Application) public applications;
     mapping(uint256 => MemberChallenge) public memberChallenges;
 
+    mapping(uint256 applicationId => uint256 fee) private applicationFeeAtChallenge;
+    mapping(uint256 challengeId => uint256 fee) private memberFeeAtChallenge;
+
     event ApplicationSubmitted(
         uint256 indexed applicationId,
         address indexed account,
@@ -96,9 +103,9 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         bytes32 evidenceHash,
         uint64 challengeDeadline
     );
-    event ApplicationChallenged(
-        uint256 indexed applicationId, address indexed challenger, uint256 disputeId, bytes32 evidenceHash
-    );
+    event ApplicationChallenged(uint256 indexed applicationId, address indexed challenger, bytes32 evidenceHash);
+    event ApplicationDisputeOpened(uint256 indexed applicationId, uint256 indexed disputeId);
+    event ApplicationNoDecision(uint256 indexed applicationId, address indexed account);
     event ApplicationDefended(uint256 indexed applicationId, address indexed defender, bytes32 evidenceHash);
     event ApplicationFinalized(uint256 indexed applicationId, address indexed account);
     event ApplicationRejected(uint256 indexed applicationId, address indexed account);
@@ -138,7 +145,9 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
 
     function applyForVerification(bytes32 evidenceHash) external returns (uint256 applicationId) {
         address account = msg.sender;
-        if (_status[account] == IdentityStatus.Verified) revert AlreadyVerified();
+        if (_status[account] == IdentityStatus.Verified || _status[account] == IdentityStatus.Exiting) {
+            revert AlreadyVerified();
+        }
         uint256 latest = latestApplicationOf[account];
         if (latest != 0) {
             ApplicationStatus latestStatus = applications[latest].status;
@@ -147,6 +156,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
             }
         }
 
+        delete exitAvailableAt[account];
         applicationId = ++applicationCount;
         uint64 deadline = uint64(block.timestamp) + challengeDuration;
         applications[applicationId] = Application({
@@ -172,33 +182,34 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         Application storage application = applications[applicationId];
         if (application.status != ApplicationStatus.Pending) revert ApplicationNotPending();
         if (block.timestamp < application.challengeDeadline) revert ChallengeWindowOpen();
+        if (arbitrator.arbitrationCost() > _bondFeeLimit()) revert ArbitrationFeeExceedsBonds();
         application.status = ApplicationStatus.Verified;
         _status[application.account] = IdentityStatus.Verified;
         emit ApplicationFinalized(applicationId, application.account);
     }
 
-    function challengeApplication(uint256 applicationId, bytes32 evidenceHash) external returns (uint256 disputeId) {
+    function challengeApplication(uint256 applicationId, bytes32 evidenceHash) external {
         Application storage application = applications[applicationId];
         if (application.status != ApplicationStatus.Pending) revert ApplicationNotPending();
         if (block.timestamp >= application.challengeDeadline) revert ChallengeWindowClosed();
 
+        applicationFeeAtChallenge[applicationId] = arbitrator.arbitrationCost();
         application.status = ApplicationStatus.Challenged;
         application.challenger = msg.sender;
         application.responseDeadline = uint64(block.timestamp) + responseDuration;
         application.challengeEvidenceHash = evidenceHash;
-        disputeId = arbitrator.createDispute(
-            2, abi.encode("REGISTRY_APPLICATION", applicationId, application.account, evidenceHash)
-        );
-        application.disputeId = disputeId;
-
         stakeRegistry.allocate(
             msg.sender, StakeContext.REGISTRY_CHALLENGE_BOND, _applicationChallengeLockId(applicationId), challengeBond
         );
-        emit ApplicationChallenged(applicationId, msg.sender, disputeId, evidenceHash);
+        emit ApplicationChallenged(applicationId, msg.sender, evidenceHash);
     }
 
-    function defendApplication(uint256 applicationId, bytes32 evidenceHash) external {
+    function defendApplication(uint256 applicationId, bytes32 evidenceHash, uint256 maxFee)
+        external
+        returns (uint256 disputeId)
+    {
         Application storage application = applications[applicationId];
+        if (msg.sender != application.account) revert ChallengedIdentityOnly();
         if (application.status != ApplicationStatus.Challenged) revert InvalidStatus();
         if (block.timestamp >= application.responseDeadline) revert ResponseWindowClosed();
         if (application.defender != address(0)) revert InvalidStatus();
@@ -208,14 +219,32 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         stakeRegistry.allocate(
             msg.sender, StakeContext.REGISTRY_RESPONSE_BOND, _applicationResponseLockId(applicationId), responseBond
         );
+        disputeId = arbitrator.createDispute(
+            2,
+            abi.encode(
+                "REGISTRY_APPLICATION",
+                applicationId,
+                application.account,
+                application.challengeEvidenceHash,
+                evidenceHash
+            ),
+            msg.sender,
+            _cappedFee(maxFee)
+        );
+        application.disputeId = disputeId;
+        emit ApplicationDisputeOpened(applicationId, disputeId);
         emit ApplicationDefended(applicationId, msg.sender, evidenceHash);
     }
 
     function claimApplicationDefault(uint256 applicationId) external {
         Application storage application = applications[applicationId];
         if (application.status != ApplicationStatus.Challenged) revert InvalidStatus();
-        if (application.defender != address(0)) revert InvalidStatus();
         if (block.timestamp < application.responseDeadline) revert ResponseWindowOpen();
+        if (application.defender != address(0)) revert InvalidStatus();
+        if (applicationFeeAtChallenge[applicationId] > _bondFeeLimit()) {
+            _closeApplicationWithoutDecision(applicationId, application);
+            return;
+        }
         _rejectApplication(applicationId, application);
     }
 
@@ -226,7 +255,12 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
 
         (bool ruled, uint256 ruling) = arbitrator.getRuling(application.disputeId);
         if (!ruled) revert NotRuled();
+        if (ruling == 0) {
+            _closeApplicationWithoutDecision(applicationId, application);
+            return;
+        }
         if (ruling == 1) {
+            if (arbitrator.arbitrationCost() > _bondFeeLimit()) revert ArbitrationFeeExceedsBonds();
             application.status = ApplicationStatus.Verified;
             _status[application.account] = IdentityStatus.Verified;
             stakeRegistry.release(
@@ -239,31 +273,32 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
                 application.challenger,
                 StakeContext.REGISTRY_CHALLENGE_BOND,
                 _applicationChallengeLockId(applicationId),
-                application.defender,
+                application.account,
                 challengeBond
             );
             emit ApplicationFinalized(applicationId, application.account);
         } else if (ruling == 2) {
             _rejectApplication(applicationId, application);
-            if (application.defender != address(0)) {
-                stakeRegistry.slash(
-                    application.defender,
-                    StakeContext.REGISTRY_RESPONSE_BOND,
-                    _applicationResponseLockId(applicationId),
-                    application.challenger,
-                    responseBond
-                );
-            }
+            stakeRegistry.slash(
+                application.defender,
+                StakeContext.REGISTRY_RESPONSE_BOND,
+                _applicationResponseLockId(applicationId),
+                application.challenger,
+                responseBond
+            );
         } else {
             revert InvalidRuling();
         }
     }
 
     function challengeMember(address member, bytes32 evidenceHash) external returns (uint256 challengeId) {
-        if (_status[member] != IdentityStatus.Verified) revert NotVerified();
+        if (_status[member] != IdentityStatus.Verified && _status[member] != IdentityStatus.Exiting) {
+            revert NotVerified();
+        }
         if (activeMemberChallengeOf[member] != 0) revert ActiveChallenge();
 
         challengeId = ++memberChallengeCount;
+        memberFeeAtChallenge[challengeId] = arbitrator.arbitrationCost();
         uint64 responseDeadline = uint64(block.timestamp) + responseDuration;
         memberChallenges[challengeId] = MemberChallenge({
             member: member,
@@ -283,22 +318,30 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         emit MemberChallengeSubmitted(challengeId, member, msg.sender, evidenceHash);
     }
 
-    function defendMember(uint256 challengeId, bytes32 evidenceHash) external returns (uint256 disputeId) {
+    function defendMember(uint256 challengeId, bytes32 evidenceHash, uint256 maxFee)
+        external
+        returns (uint256 disputeId)
+    {
         MemberChallenge storage memberChallenge = memberChallenges[challengeId];
+        if (msg.sender != memberChallenge.member) revert ChallengedIdentityOnly();
         if (memberChallenge.status != MemberChallengeStatus.PendingResponse) revert InvalidStatus();
         if (block.timestamp >= memberChallenge.responseDeadline) revert ResponseWindowClosed();
 
-        memberChallenge.status = MemberChallengeStatus.Disputed;
         memberChallenge.defender = msg.sender;
         memberChallenge.responseEvidenceHash = evidenceHash;
-        disputeId = arbitrator.createDispute(
-            2, abi.encode("REGISTRY_MEMBER", challengeId, memberChallenge.member, evidenceHash)
-        );
-        memberChallenge.disputeId = disputeId;
-
+        memberChallenge.status = MemberChallengeStatus.Disputed;
         stakeRegistry.allocate(
             msg.sender, StakeContext.REGISTRY_RESPONSE_BOND, _memberResponseLockId(challengeId), responseBond
         );
+        disputeId = arbitrator.createDispute(
+            2,
+            abi.encode(
+                "REGISTRY_MEMBER", challengeId, memberChallenge.member, memberChallenge.evidenceHash, evidenceHash
+            ),
+            msg.sender,
+            _cappedFee(maxFee)
+        );
+        memberChallenge.disputeId = disputeId;
         emit MemberChallengeDefended(challengeId, msg.sender, disputeId, evidenceHash);
     }
 
@@ -306,6 +349,10 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         MemberChallenge storage memberChallenge = memberChallenges[challengeId];
         if (memberChallenge.status != MemberChallengeStatus.PendingResponse) revert InvalidStatus();
         if (block.timestamp < memberChallenge.responseDeadline) revert ResponseWindowOpen();
+        if (memberFeeAtChallenge[challengeId] > _bondFeeLimit()) {
+            _closeMemberChallengeWithoutDecision(challengeId, memberChallenge);
+            return;
+        }
         _memberChallengerWins(challengeId, memberChallenge);
     }
 
@@ -327,7 +374,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
                 memberChallenge.challenger,
                 StakeContext.REGISTRY_CHALLENGE_BOND,
                 _memberChallengeLockId(challengeId),
-                memberChallenge.defender,
+                memberChallenge.member,
                 challengeBond
             );
             emit MemberChallengeResolved(challengeId, memberChallenge.member, ruling);
@@ -340,6 +387,8 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
                 memberChallenge.challenger,
                 responseBond
             );
+        } else if (ruling == 0) {
+            _closeMemberChallengeWithoutDecision(challengeId, memberChallenge);
         } else {
             revert InvalidRuling();
         }
@@ -349,12 +398,13 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         if (_status[msg.sender] != IdentityStatus.Verified) revert NotVerified();
         if (activeMemberChallengeOf[msg.sender] != 0) revert ActiveChallenge();
         uint64 availableAt = uint64(block.timestamp) + exitDelay;
+        _status[msg.sender] = IdentityStatus.Exiting;
         exitAvailableAt[msg.sender] = availableAt;
         emit ExitRequested(msg.sender, availableAt);
     }
 
     function finalizeExit() external {
-        if (_status[msg.sender] != IdentityStatus.Verified) revert NotVerified();
+        if (_status[msg.sender] != IdentityStatus.Exiting) revert InvalidStatus();
         if (activeMemberChallengeOf[msg.sender] != 0) revert ActiveChallenge();
         uint64 availableAt = exitAvailableAt[msg.sender];
         if (availableAt == 0) revert InvalidStatus();
@@ -385,9 +435,64 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         return _status[identity];
     }
 
+    function _bondFeeLimit() private view returns (uint256) {
+        uint256 limit = applicationBond < challengeBond ? applicationBond : challengeBond;
+        return limit < responseBond ? limit : responseBond;
+    }
+
+    function _cappedFee(uint256 maxFee) private view returns (uint256) {
+        uint256 limit = _bondFeeLimit();
+        return maxFee < limit ? maxFee : limit;
+    }
+
+    function _closeApplicationWithoutDecision(uint256 applicationId, Application storage application) private {
+        application.status = ApplicationStatus.NoDecision;
+        stakeRegistry.release(
+            application.account, StakeContext.IDENTITY_BOND, _applicationLockId(applicationId), applicationBond
+        );
+        stakeRegistry.release(
+            application.challenger,
+            StakeContext.REGISTRY_CHALLENGE_BOND,
+            _applicationChallengeLockId(applicationId),
+            challengeBond
+        );
+        if (application.defender != address(0)) {
+            stakeRegistry.release(
+                application.defender,
+                StakeContext.REGISTRY_RESPONSE_BOND,
+                _applicationResponseLockId(applicationId),
+                responseBond
+            );
+        }
+        emit ApplicationNoDecision(applicationId, application.account);
+    }
+
+    function _closeMemberChallengeWithoutDecision(uint256 challengeId, MemberChallenge storage memberChallenge)
+        private
+    {
+        memberChallenge.status = MemberChallengeStatus.NoDecision;
+        activeMemberChallengeOf[memberChallenge.member] = 0;
+        stakeRegistry.release(
+            memberChallenge.challenger,
+            StakeContext.REGISTRY_CHALLENGE_BOND,
+            _memberChallengeLockId(challengeId),
+            challengeBond
+        );
+        if (memberChallenge.defender != address(0)) {
+            stakeRegistry.release(
+                memberChallenge.defender,
+                StakeContext.REGISTRY_RESPONSE_BOND,
+                _memberResponseLockId(challengeId),
+                responseBond
+            );
+        }
+        emit MemberChallengeResolved(challengeId, memberChallenge.member, 0);
+    }
+
     function _rejectApplication(uint256 applicationId, Application storage application) internal {
         application.status = ApplicationStatus.Rejected;
         _status[application.account] = IdentityStatus.Revoked;
+        delete exitAvailableAt[application.account];
         stakeRegistry.slash(
             application.account,
             StakeContext.IDENTITY_BOND,
@@ -408,6 +513,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         memberChallenge.status = MemberChallengeStatus.ChallengerWon;
         activeMemberChallengeOf[memberChallenge.member] = 0;
         _status[memberChallenge.member] = IdentityStatus.Revoked;
+        delete exitAvailableAt[memberChallenge.member];
         uint256 applicationId = latestApplicationOf[memberChallenge.member];
         stakeRegistry.slash(
             memberChallenge.member,

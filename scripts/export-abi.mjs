@@ -14,6 +14,7 @@ const vendor = 'vendor/kleros-v2/contracts/src';
 const upstream = [
   `${vendor}/arbitration/KlerosCore.sol`,
   `${vendor}/arbitration/SortitionModule.sol`,
+  `${vendor}/arbitration/RatesConverter.sol`,
   `${vendor}/arbitration/dispute-kits/DisputeKitClassic.sol`,
   `${vendor}/honey/HoneyStakeWeightStrategy.sol`,
 ];
@@ -31,12 +32,19 @@ const json = value => JSON.stringify(value, null, 2) + '\n';
 for (const source of [...sourceFiles, ...upstream].sort()) {
   const file = basename(source);
   const contract = basename(file, '.sol');
-  const artifact = JSON.parse(readFileSync(join(config.out, file, `${contract}.json`), 'utf8'));
-  const { compiler, settings } = artifact.metadata;
-  const { compilationTarget, ...settingsWithoutTarget } = settings;
-  if (compilationTarget[source] !== contract) {
+  const candidates = [
+    join(config.out, file, `${contract}.json`),
+    join(config.out, source.replace(/^src\//, ''), `${contract}.json`),
+  ];
+  const artifact = candidates
+    .filter(path => existsSync(path))
+    .map(path => JSON.parse(readFileSync(path, 'utf8')))
+    .find(item => item.metadata?.settings?.compilationTarget?.[source] === contract);
+  if (!artifact) {
     throw new Error(`Unexpected compilation target for ${source}`);
   }
+  const { compiler, settings } = artifact.metadata;
+  const { compilationTarget, ...settingsWithoutTarget } = settings;
   if (artifact.abi.length === 0) continue;
   if (Object.hasOwn(contracts, contract)) throw new Error(`Duplicate ABI export: ${contract}`);
 

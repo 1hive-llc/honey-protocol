@@ -65,6 +65,7 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     mapping(uint96 court => mapping(address identity => SortitionTrees.Tree)) internal identityStakeTrees;
     mapping(address wallet => address identity) public stakeIdentityOfWallet;
     bool public stakingStarted;
+    address public pendingOwner;
 
     // ************************************* //
     // *              Events               * //
@@ -173,8 +174,20 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     /// @notice Changes the owner of the contract.
     /// @param _owner The new owner.
     function changeOwner(address _owner) external onlyByOwner {
-        owner = _owner;
+        require(_owner.code.length > 0, OwnerOnly());
+        pendingOwner = _owner;
+        emit OwnershipTransferStarted(owner, _owner);
     }
+
+    function acceptOwnership() external {
+        require(msg.sender == pendingOwner, OwnerOnly());
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
+    }
+
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
     /// @notice Changes the `minStakingTime` storage variable.
     /// @param _minStakingTime The new value for the `minStakingTime` storage variable.
@@ -214,6 +227,12 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     /// @param _stakeWeightStrategy The new effective stake strategy.
     function changeStakeWeightStrategy(IStakeWeightStrategy _stakeWeightStrategy) external onlyByOwner {
         require(!stakingStarted && totalStaked == 0 && phase == Phase.staking && disputesWithoutJurors == 0, WeightPolicyFrozen());
+        if (address(_stakeWeightStrategy) != address(0)) {
+            require(address(_stakeWeightStrategy).code.length > 0, InvalidWeightStrategy());
+            require(_stakeWeightStrategy.identityOf(address(0)) == address(0), InvalidWeightStrategy());
+            _stakeWeightStrategy.usesIdentityWeight(GENERAL_COURT);
+            require(_stakeWeightStrategy.effectiveStake(GENERAL_COURT, address(0), 0) == 0, InvalidWeightStrategy());
+        }
         stakeWeightStrategy = _stakeWeightStrategy;
         emit StakeWeightStrategyChanged(_stakeWeightStrategy);
     }
@@ -597,6 +616,18 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
         core.setStakeBySortitionModule(_account, _courtID, 0);
     }
 
+    /// @notice Removes ineligible stake from the draw trees and returns the unlocked amount to the wallet.
+    function evictIneligibleStake(address account, uint96 courtID) external {
+        require(phase == Phase.staking, NotStakingPhase());
+        require(_stakeOf(account, courtID) != 0, NoStakeToEvict());
+        (, , , , ICourtEligibility eligibility) = core.courts(courtID);
+        bool identityChanged = _usesIdentityWeightOnPath(courtID)
+            && stakeWeightStrategy.identityOf(account) != stakeIdentityOfWallet[account];
+        bool eligible = eligibility == NULL_ELIGIBILITY_REQUIREMENT || eligibility.isEligible(account, courtID);
+        require(identityChanged || !eligible, StakeStillEligible());
+        require(core.setStakeBySortitionModule(account, courtID, 0), StakeEvictionFailed());
+    }
+
     /// @notice Gives back the locked PNKs in case the juror fully unstaked earlier.
     ///
     /// @dev that since locked and staked PNK are async it is possible for the juror to have positive staked PNK balance
@@ -734,6 +765,11 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
         weight = sortitionSumTrees[CourtID.wrap(courtID).toTreeKey()].stakeOf(SortitionTrees.toStakePathID(identity, courtID));
     }
 
+    /// @notice Reports the configured tree branching factor.
+    function treeBranching(uint96 courtId) external view returns (uint256) {
+        return sortitionSumTrees[CourtID.wrap(courtId).toTreeKey()].K;
+    }
+
     /// @notice Converts sortition extradata into K value of sortition tree.
     /// @param _extraData Sortition extra data.
     /// @return K The value of K.
@@ -752,7 +788,11 @@ contract SortitionModule is ISortitionModule, Initializable, UUPSProxiable {
     // *              Errors               * //
     // ************************************* //
 
+    error NoStakeToEvict();
+    error StakeStillEligible();
+    error StakeEvictionFailed();
     error WeightPolicyFrozen();
+    error InvalidWeightStrategy();
     error InvalidStakeIdentity();
     error OwnerOnly();
     error KlerosCoreOnly();

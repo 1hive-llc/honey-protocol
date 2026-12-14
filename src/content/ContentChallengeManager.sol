@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC20} from "../token/IERC20.sol";
+import {SafeERC20} from "../token/SafeERC20.sol";
 import {IOptimisticArbitrator} from "../optimistic/IOptimisticArbitrator.sol";
 import {IStakeRegistry} from "../staking/IStakeRegistry.sol";
 import {StakeContext} from "../staking/StakeContext.sol";
 
 /// @notice Production-path manager for 1Hive content challenge side-pool funding.
 /// @dev Uses deposited StakeRegistry HNY. The manager must be authorized as a StakeRegistry manager.
-contract ContentChallengeManager {
+contract ContentChallengeManager is ReentrancyGuard {
+    using SafeERC20 for IERC20;
     enum Status {
         None,
         ResponseFunding,
@@ -44,6 +49,12 @@ contract ContentChallengeManager {
         uint256 ruling;
     }
 
+    struct Settlement {
+        uint64 disputeDeadline;
+        uint256 removeFee;
+        uint256 restoreFee;
+    }
+
     error ZeroAddress();
     error ZeroAmount();
     error InvalidTarget();
@@ -54,22 +65,33 @@ contract ContentChallengeManager {
     error DisputeNotRuled();
     error UnknownChallenge();
     error NotIntentExecutor();
+    error InvalidArbitrationCost();
+    error FeeApprovalFailed();
+    error FeeTransferMismatch();
+    error NothingToClaim();
 
     IStakeRegistry public immutable stakeRegistry;
     IOptimisticArbitrator public arbitrator;
     address public owner;
+    address public pendingOwner;
     address public treasury;
     uint256 public sideFundingTarget;
     uint64 public responseDuration;
     uint256 public nextChallengeId = 1;
+    uint256 public intentExecutorCount;
 
     mapping(address executor => bool enabled) public intentExecutors;
     mapping(uint256 challengeId => Challenge challenge) public challenges;
     mapping(uint256 challengeId => mapping(Side side => address[] contributors)) private _contributors;
     mapping(uint256 challengeId => mapping(Side side => mapping(address contributor => Contribution contribution)))
         public contributions;
-    mapping(uint256 localDisputeId => uint256 challengeId) public challengeByLocalDispute;
+    mapping(uint256 challengeId => Settlement) public settlements;
+    mapping(uint256 challengeId => mapping(Side side => uint256)) private _claimedTotals;
+    mapping(uint256 challengeId => mapping(Side side => mapping(address contributor => bool))) public claimed;
+    mapping(uint256 challengeId => IOptimisticArbitrator) public challengeArbitrator;
+    mapping(address => mapping(uint256 localDisputeId => uint256 challengeId)) public challengeByLocalDispute;
 
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerChanged(address indexed previousOwner, address indexed newOwner);
     event ConfigChanged(
         address indexed arbitrator, address indexed treasury, uint256 sideFundingTarget, uint64 responseDuration
@@ -92,6 +114,9 @@ contract ContentChallengeManager {
         uint256 indexed challengeId, uint256 indexed localDisputeId, uint256 arbitrationCost, string evidenceURI
     );
     event ContentChallengeDefaulted(uint256 indexed challengeId);
+    event ContributionClaimed(
+        uint256 indexed challengeId, Side indexed side, address indexed contributor, uint256 principal, uint256 reward
+    );
     event ContentChallengeSettled(uint256 indexed challengeId, uint256 ruling);
 
     modifier onlyOwner() {
@@ -127,9 +152,16 @@ contract ContentChallengeManager {
     }
 
     function transferOwnership(address newOwner) external onlyOwner {
-        if (newOwner == address(0)) revert ZeroAddress();
-        emit OwnerChanged(owner, newOwner);
-        owner = newOwner;
+        if (newOwner.code.length == 0) revert InvalidStatus();
+        pendingOwner = newOwner;
+        emit OwnershipTransferStarted(owner, newOwner);
+    }
+
+    function acceptOwnership() external {
+        if (msg.sender != pendingOwner) revert InvalidStatus();
+        emit OwnerChanged(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
     }
 
     function setConfig(
@@ -151,12 +183,16 @@ contract ContentChallengeManager {
 
     function setIntentExecutor(address executor, bool enabled) external onlyOwner {
         if (executor == address(0)) revert ZeroAddress();
+        if (intentExecutors[executor] == enabled) return;
         intentExecutors[executor] = enabled;
+        if (enabled) ++intentExecutorCount;
+        else --intentExecutorCount;
         emit IntentExecutorSet(executor, enabled);
     }
 
     function openChallenge(bytes32 contentId, bytes32 localCaseIdHash, address respondent, string calldata evidenceURI)
         external
+        nonReentrant
         returns (uint256 challengeId)
     {
         return _openChallenge(msg.sender, contentId, localCaseIdHash, respondent, evidenceURI);
@@ -168,66 +204,97 @@ contract ContentChallengeManager {
         bytes32 localCaseIdHash,
         address respondent,
         string calldata evidenceURI
-    ) external onlyIntentExecutor returns (uint256 challengeId) {
+    ) external onlyIntentExecutor nonReentrant returns (uint256 challengeId) {
         return _openChallenge(challenger, contentId, localCaseIdHash, respondent, evidenceURI);
     }
 
-    function fundRestore(uint256 challengeId, uint256 amount, string calldata evidenceURI) external {
+    function fundRestore(uint256 challengeId, uint256 amount, string calldata evidenceURI) external nonReentrant {
         _fundRestore(challengeId, msg.sender, amount, evidenceURI);
     }
 
     function fundRestoreFor(uint256 challengeId, address contributor, uint256 amount, string calldata evidenceURI)
         external
         onlyIntentExecutor
+        nonReentrant
     {
         _fundRestore(challengeId, contributor, amount, evidenceURI);
     }
 
-    function createDispute(uint256 challengeId, string calldata evidenceURI) external returns (uint256 localDisputeId) {
+    function createDispute(uint256 challengeId, string calldata evidenceURI)
+        external
+        nonReentrant
+        returns (uint256 localDisputeId)
+    {
         Challenge storage c = _challenge(challengeId);
+        Settlement storage settlement = settlements[challengeId];
         if (c.status != Status.ResponseFunding) revert InvalidStatus();
-        if (block.timestamp > c.responseDeadline) revert ResponseWindowClosed();
-        if (c.restoreFunded < sideFundingTarget) revert RestoreNotFunded();
+        if (block.timestamp > settlement.disputeDeadline) revert ResponseWindowClosed();
+        if (c.restoreFunded < c.removeFunded) revert RestoreNotFunded();
 
-        uint256 cost = arbitrator.arbitrationCost();
-        if (cost > 0) {
-            _spendFee(challengeId, Side.Remove, cost / 2, address(arbitrator));
-            _spendFee(challengeId, Side.Restore, cost - (cost / 2), address(arbitrator));
-        }
-        localDisputeId = arbitrator.createDispute(2, bytes(evidenceURI));
+        IOptimisticArbitrator caseArbitrator = challengeArbitrator[challengeId];
+        uint256 cost = caseArbitrator.arbitrationCost();
+        settlement.removeFee = cost / 2;
+        settlement.restoreFee = cost - settlement.removeFee;
+        if (settlement.restoreFee > c.restoreFunded) revert InvalidArbitrationCost();
         c.status = Status.Disputed;
+        IERC20 token = stakeRegistry.stakeToken();
+        uint256 balance = token.balanceOf(address(this));
+        if (cost > 0 && !token.approve(address(caseArbitrator), cost)) revert FeeApprovalFailed();
+        localDisputeId = caseArbitrator.createDispute(2, bytes(evidenceURI), address(this), cost);
+        if (
+            token.balanceOf(address(this)) != balance - cost
+                || token.allowance(address(this), address(caseArbitrator)) != 0
+        ) {
+            revert FeeTransferMismatch();
+        }
         c.localDisputeId = localDisputeId;
-        challengeByLocalDispute[localDisputeId] = challengeId;
+        challengeByLocalDispute[address(caseArbitrator)][localDisputeId] = challengeId;
         emit ContentChallengeDisputed(challengeId, localDisputeId, cost, evidenceURI);
     }
 
-    function executeDefault(uint256 challengeId) external {
+    function executeDefault(uint256 challengeId) external nonReentrant {
         Challenge storage c = _challenge(challengeId);
         if (c.status != Status.ResponseFunding) revert InvalidStatus();
         if (block.timestamp <= c.responseDeadline) revert ResponseWindowOpen();
-        if (c.restoreFunded >= sideFundingTarget) revert InvalidStatus();
-        c.status = Status.Defaulted;
-        c.ruling = RULING_REMOVE;
-        _releaseSide(challengeId, Side.Remove);
-        emit ContentChallengeDefaulted(challengeId);
+        if (c.restoreFunded == c.removeFunded) {
+            if (block.timestamp <= settlements[challengeId].disputeDeadline) revert ResponseWindowOpen();
+            c.status = Status.Settled;
+            emit ContentChallengeSettled(challengeId, 0);
+        } else {
+            c.status = Status.Defaulted;
+            c.ruling = RULING_REMOVE;
+            emit ContentChallengeDefaulted(challengeId);
+        }
     }
 
-    function executeRuling(uint256 challengeId) external {
+    function executeRuling(uint256 challengeId) external nonReentrant {
         Challenge storage c = _challenge(challengeId);
         if (c.status != Status.Disputed) revert InvalidStatus();
-        (bool ruled, uint256 ruling) = arbitrator.getRuling(c.localDisputeId);
+        (bool ruled, uint256 ruling) = challengeArbitrator[challengeId].getRuling(c.localDisputeId);
         if (!ruled) revert DisputeNotRuled();
         c.ruling = ruling;
         c.status = Status.Settled;
-        if (ruling == RULING_REMOVE) {
-            _settleWinnerLoser(challengeId, Side.Remove, Side.Restore);
-        } else if (ruling == RULING_RESTORE) {
-            _settleWinnerLoser(challengeId, Side.Restore, Side.Remove);
-        } else {
-            _releaseSide(challengeId, Side.Remove);
-            _releaseSide(challengeId, Side.Restore);
-        }
         emit ContentChallengeSettled(challengeId, ruling);
+    }
+
+    /// @notice Pays principal and any reward directly to the contributor's wallet.
+    /// @dev Anyone can process a claim. Only the recorded contributor receives funds.
+    function claimContribution(uint256 challengeId, Side side, address contributor) external nonReentrant {
+        Challenge storage c = _challenge(challengeId);
+        if (c.status != Status.Settled && c.status != Status.Defaulted) revert InvalidStatus();
+        Contribution storage contribution = contributions[challengeId][side][contributor];
+        if (!contribution.exists || claimed[challengeId][side][contributor]) revert NothingToClaim();
+        (uint256 total, uint256 fee, uint256 rewardPool, bool lost) = _sidePools(challengeId, c, side);
+        uint256 principal = _share(challengeId, side, contribution.amount, total, total - fee);
+        uint256 reward = _share(challengeId, side, contribution.amount, total, rewardPool);
+
+        claimed[challengeId][side][contributor] = true;
+        _claimedTotals[challengeId][side] += contribution.amount;
+        contribution.feeSpent = contribution.amount - principal;
+        if (lost) principal = 0;
+        uint256 payout = principal + reward;
+        if (payout > 0) stakeRegistry.stakeToken().safeTransfer(contributor, payout);
+        emit ContributionClaimed(challengeId, side, contributor, principal, reward);
     }
 
     function contributors(uint256 challengeId, Side side) external view returns (address[] memory) {
@@ -240,7 +307,9 @@ contract ContentChallengeManager {
 
     function remainingContribution(uint256 challengeId, Side side, address contributor) public view returns (uint256) {
         Contribution storage contribution = contributions[challengeId][side][contributor];
-        return contribution.amount - contribution.feeSpent;
+        if (!contribution.exists || claimed[challengeId][side][contributor]) return 0;
+        (uint256 total, uint256 fee,, bool lost) = _sidePools(challengeId, challenges[challengeId], side);
+        return lost ? 0 : _share(challengeId, side, contribution.amount, total, total - fee);
     }
 
     function _challenge(uint256 challengeId) internal view returns (Challenge storage c) {
@@ -269,11 +338,11 @@ contract ContentChallengeManager {
         c.responseDeadline = deadline;
         c.status = Status.ResponseFunding;
         c.removeFunded = sideFundingTarget;
+        challengeArbitrator[challengeId] = arbitrator;
+        settlements[challengeId].disputeDeadline = deadline + responseDuration;
 
         _addContribution(challengeId, Side.Remove, challenger, sideFundingTarget);
-        stakeRegistry.allocate(
-            challenger, StakeContext.CONTENT_CHALLENGE, lockId(challengeId, Side.Remove, challenger), sideFundingTarget
-        );
+        _escrow(challengeId, Side.Remove, challenger, sideFundingTarget);
 
         emit ContentChallengeOpened(
             challengeId, contentId, localCaseIdHash, challenger, respondent, sideFundingTarget, deadline, evidenceURI
@@ -288,13 +357,12 @@ contract ContentChallengeManager {
         if (c.status != Status.ResponseFunding) revert InvalidStatus();
         if (block.timestamp > c.responseDeadline) revert ResponseWindowClosed();
         if (amount == 0) revert ZeroAmount();
-        uint256 remaining = sideFundingTarget - c.restoreFunded;
+        uint256 remaining = c.removeFunded - c.restoreFunded;
+        if (remaining == 0) revert InvalidStatus();
         if (amount > remaining) amount = remaining;
         c.restoreFunded += amount;
         _addContribution(challengeId, Side.Restore, contributor, amount);
-        stakeRegistry.allocate(
-            contributor, StakeContext.CONTENT_CHALLENGE, lockId(challengeId, Side.Restore, contributor), amount
-        );
+        _escrow(challengeId, Side.Restore, contributor, amount);
         emit RestoreFunded(challengeId, contributor, amount, c.restoreFunded, evidenceURI);
     }
 
@@ -307,93 +375,38 @@ contract ContentChallengeManager {
         contribution.amount += amount;
     }
 
-    function _spendFee(uint256 challengeId, Side side, uint256 fee, address recipient) internal {
-        if (fee == 0) return;
-        address[] storage accounts = _contributors[challengeId][side];
-        uint256 sideTotal =
-            side == Side.Remove ? challenges[challengeId].removeFunded : challenges[challengeId].restoreFunded;
-        uint256 spent;
-        for (uint256 i = 0; i < accounts.length; i++) {
-            address account = accounts[i];
-            uint256 share = i == accounts.length - 1
-                ? fee - spent
-                : (fee * contributions[challengeId][side][account].amount) / sideTotal;
-            if (share == 0) continue;
-            spent += share;
-            contributions[challengeId][side][account].feeSpent += share;
-            stakeRegistry.spendLocked(
-                account, StakeContext.CONTENT_CHALLENGE, lockId(challengeId, side, account), recipient, share
-            );
-        }
+    function _escrow(uint256 challengeId, Side side, address account, uint256 amount) private {
+        bytes32 id = lockId(challengeId, side, account);
+        stakeRegistry.allocate(account, StakeContext.CONTENT_CHALLENGE, id, amount);
+        stakeRegistry.spendLocked(account, StakeContext.CONTENT_CHALLENGE, id, address(this), amount);
     }
 
-    function _releaseSide(uint256 challengeId, Side side) internal {
-        address[] storage accounts = _contributors[challengeId][side];
-        for (uint256 i = 0; i < accounts.length; i++) {
-            address account = accounts[i];
-            uint256 amount = remainingContribution(challengeId, side, account);
-            if (amount > 0) {
-                stakeRegistry.release(
-                    account, StakeContext.CONTENT_CHALLENGE, lockId(challengeId, side, account), amount
-                );
-            }
+    function _sidePools(uint256 challengeId, Challenge storage c, Side side)
+        private
+        view
+        returns (uint256 total, uint256 fee, uint256 rewardPool, bool lost)
+    {
+        Settlement storage settlement = settlements[challengeId];
+        bool remove = side == Side.Remove;
+        total = remove ? c.removeFunded : c.restoreFunded;
+        fee = remove ? settlement.removeFee : settlement.restoreFee;
+        if (c.status != Status.Settled || (c.ruling != RULING_REMOVE && c.ruling != RULING_RESTORE)) {
+            return (total, fee, 0, false);
         }
+
+        uint256 oppositeNet = remove ? c.restoreFunded - settlement.restoreFee : c.removeFunded - settlement.removeFee;
+        bool winner = c.ruling == (remove ? RULING_REMOVE : RULING_RESTORE);
+        if (winner) rewardPool = oppositeNet;
+        else lost = true;
     }
 
-    function _settleWinnerLoser(uint256 challengeId, Side winner, Side loser) internal {
-        _releaseSide(challengeId, winner);
-        uint256 winnerTotal = _remainingSideTotal(challengeId, winner);
-        uint256 loserTotal = _remainingSideTotal(challengeId, loser);
-        if (winnerTotal == 0 || loserTotal == 0) {
-            _releaseSide(challengeId, loser);
-            return;
-        }
-        address[] storage winners = _contributors[challengeId][winner];
-        address[] storage losers = _contributors[challengeId][loser];
-        uint256 distributed;
-        for (uint256 wi = 0; wi < winners.length; wi++) {
-            address winnerAccount = winners[wi];
-            uint256 reward = wi == winners.length - 1
-                ? loserTotal - distributed
-                : (loserTotal * remainingContribution(challengeId, winner, winnerAccount)) / winnerTotal;
-            distributed += reward;
-            _slashLoserPoolToRecipient(challengeId, loser, losers, winnerAccount, reward);
-        }
-    }
-
-    function _slashLoserPoolToRecipient(
-        uint256 challengeId,
-        Side loser,
-        address[] storage losers,
-        address recipient,
-        uint256 amount
-    ) internal {
-        uint256 remaining = amount;
-        for (uint256 li = 0; li < losers.length && remaining > 0; li++) {
-            address loserAccount = losers[li];
-            uint256 available = remainingContribution(challengeId, loser, loserAccount);
-            if (available == 0) continue;
-            uint256 slashAmount = available < remaining ? available : remaining;
-            contributions[challengeId][loser][loserAccount].feeSpent += slashAmount;
-            remaining -= slashAmount;
-            stakeRegistry.slash(
-                loserAccount,
-                StakeContext.CONTENT_CHALLENGE,
-                lockId(challengeId, loser, loserAccount),
-                recipient,
-                slashAmount
-            );
-        }
-        if (remaining > 0) {
-            // Should be unreachable except for rounding/accounting corruption; keep funds safe by not reverting settlement.
-            treasury;
-        }
-    }
-
-    function _remainingSideTotal(uint256 challengeId, Side side) internal view returns (uint256 total) {
-        address[] storage accounts = _contributors[challengeId][side];
-        for (uint256 i = 0; i < accounts.length; i++) {
-            total += remainingContribution(challengeId, side, accounts[i]);
-        }
+    /// @dev Cumulative shares distribute rounding dust exactly without exceeding any contribution's principal.
+    function _share(uint256 challengeId, Side side, uint256 amount, uint256 total, uint256 pool)
+        private
+        view
+        returns (uint256)
+    {
+        uint256 beforeClaim = _claimedTotals[challengeId][side];
+        return Math.mulDiv(beforeClaim + amount, pool, total) - Math.mulDiv(beforeClaim, pool, total);
     }
 }

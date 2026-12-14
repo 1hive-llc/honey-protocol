@@ -54,7 +54,8 @@ contract KlerosAgreementAdapter {
         if (address(core_).code.length == 0 || address(honey_).code.length == 0 || agreement_.code.length == 0) {
             revert InvalidConfiguration();
         }
-        if (core_.pinakion() != address(honey_)) revert InvalidConfiguration();
+        address corePinakion = core_.pinakion();
+        if (corePinakion != address(0) && corePinakion != address(honey_)) revert InvalidConfiguration();
         core = core_;
         honey = honey_;
         agreement = agreement_;

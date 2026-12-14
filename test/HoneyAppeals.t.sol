@@ -144,6 +144,15 @@ contract HoneyAppealsTest is KlerosCore_TestBase {
         assertEq(disputeKit.withdrawFeesAndRewards(0, payable(crowdfunder1), 1), 0);
     }
 
+    function testTokenAppealQuotePreservesUnavailableSentinel() public {
+        uint96 automation = _createStandardCourt(1, minStake, alpha, feeForJuror, jurorsForCourtJump);
+        _open(1);
+        vm.prank(owner);
+        disputeKit.changeNextRoundSettings(1, DisputeKitClassic.NextRoundSettings(true, automation, 1, 0, 7));
+        assertEq(core.appealCost(0), type(uint256).max / 2);
+        assertEq(core.appealCostInFeeToken(0), core.appealCost(0));
+    }
+
     function testHoneyExcessIsNotPulledAndAppealRewardsStayHoney() public {
         _open(1);
         assertEq(core.appealCostInFeeToken(0), 21 ether);

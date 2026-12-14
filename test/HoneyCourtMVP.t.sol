@@ -6,9 +6,9 @@ import {MockERC20} from "../src/mocks/MockERC20.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {StakeContext} from "../src/staking/StakeContext.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
-import {HoneyCourtMVP} from "../src/court/HoneyCourtMVP.sol";
+import {HoneyCourtMVP} from "../src/mocks/HoneyCourtMVP.sol";
 import {HoneyCourtIds} from "../src/court/HoneyCourtIds.sol";
-import {StakeWeightStrategy} from "../src/court/StakeWeightStrategy.sol";
+import {StakeWeightStrategy} from "../src/mocks/StakeWeightStrategy.sol";
 
 contract HoneyCourtMVPTest is Test {
     MockERC20 token;
@@ -32,7 +32,9 @@ contract HoneyCourtMVPTest is Test {
         weightStrategy = new StakeWeightStrategy();
         court = new HoneyCourtMVP(stakeRegistry, identityRegistry, weightStrategy, ESCALATION_BOND, owner);
 
-        stakeRegistry.setManager(address(court), true);
+        stakeRegistry.setManager(StakeContext.HUMAN_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.STAKE_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.ESCALATION_BOND, address(court));
 
         _fundAndDeposit(unverified, 1_000 ether);
         _fundAndDeposit(human, 1_000 ether);
@@ -77,7 +79,7 @@ contract HoneyCourtMVPTest is Test {
 
     function testStakeCourtRulingCanBeEscalatedAndPausesRulingUntilHumanDecision() public {
         vm.prank(unverified);
-        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"));
+        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"), address(this), 0);
 
         court.ruleStakeCourt(disputeId, 2);
         (bool ruled, uint256 ruling) = court.getRuling(disputeId);
@@ -102,7 +104,7 @@ contract HoneyCourtMVPTest is Test {
 
     function testFrivolousEscalationCanSlashEscalationBond() public {
         vm.prank(unverified);
-        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"));
+        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"), address(this), 0);
         court.ruleStakeCourt(disputeId, 1);
 
         vm.prank(escalator);
@@ -117,7 +119,7 @@ contract HoneyCourtMVPTest is Test {
 
     function testCannotEscalateBeforeStakeCourtRuling() public {
         vm.prank(unverified);
-        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"));
+        uint256 disputeId = court.createDispute(2, abi.encode("optimistic-action"), address(this), 0);
 
         vm.prank(escalator);
         vm.expectRevert(HoneyCourtMVP.InvalidStatus.selector);
@@ -129,6 +131,9 @@ contract HoneyCourtMVPTest is Test {
         vm.startPrank(account);
         token.approve(address(stakeRegistry), type(uint256).max);
         stakeRegistry.deposit(amount);
+        stakeRegistry.approveManager(StakeContext.HUMAN_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.STAKE_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.ESCALATION_BOND, address(court), type(uint256).max);
         vm.stopPrank();
     }
 }

@@ -8,6 +8,7 @@ import {
     KlerosOptimisticArbitratorAdapter
 } from "../src/optimistic/KlerosOptimisticArbitratorAdapter.sol";
 import {HoneyApproveAndCallAdapter} from "../src/staking/HoneyApproveAndCallAdapter.sol";
+import {StakeContext} from "../src/staking/StakeContext.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {IERC20} from "../src/token/IERC20.sol";
 
@@ -18,6 +19,7 @@ contract DeployContentChallengeLayer is Script {
     error FinalityDelayTooLarge();
     error InvalidResponseDuration();
     error ZeroFundingTarget();
+    error ZeroDisputeParameter();
 
     function run()
         external
@@ -28,26 +30,25 @@ contract DeployContentChallengeLayer is Script {
             HoneyApproveAndCallAdapter adapter
         )
     {
-        uint256 key = vm.envUint("DEPLOYER_PRIVATE_KEY");
-        address deployer = vm.addr(key);
+        address deployer = vm.envAddress("DEPLOYER");
         address registryOwner = vm.envAddress("STAKE_REGISTRY_OWNER");
         address managerOwner = vm.envAddress("CONTENT_CHALLENGE_OWNER");
         address arbitratorOwner = vm.envAddress("CONTENT_CHALLENGE_ARBITRATOR_OWNER");
         address treasury = vm.envAddress("CONTENT_CHALLENGE_TREASURY");
         if (
-            registryOwner == address(0) || managerOwner == address(0) || arbitratorOwner == address(0)
-                || treasury == address(0)
+            deployer == address(0) || registryOwner == address(0) || managerOwner == address(0)
+                || arbitratorOwner == address(0) || treasury == address(0)
         ) revert ZeroRoleAddress();
 
         IERC20 token = IERC20(vm.envAddress("STAKE_TOKEN"));
         IKlerosCoreForOptimisticAdapter core = IKlerosCoreForOptimisticAdapter(vm.envAddress("KLEROS_CORE"));
         if (address(token).code.length == 0 || address(core).code.length == 0) revert MissingTokenOrCoreContract();
 
-        bytes memory extraData = abi.encodePacked(
-            vm.envUint("AUTOMATION_COURT_ID"),
-            vm.envUint("CONTENT_CHALLENGE_JURORS"),
-            vm.envUint("DISPUTE_KIT_CLASSIC_ID")
-        );
+        uint256 disputePolicy = vm.envUint("AUTOMATION_COURT_ID");
+        uint256 keepers = vm.envUint("CONTENT_CHALLENGE_JURORS");
+        uint256 kit = vm.envUint("DISPUTE_KIT_CLASSIC_ID");
+        if (disputePolicy == 0 || keepers == 0 || kit == 0) revert ZeroDisputeParameter();
+        bytes memory extraData = abi.encode(disputePolicy, keepers, kit);
         uint256 finalityDelay = vm.envUint("CONTENT_CHALLENGE_FINALITY_DELAY");
         uint256 responseDuration = vm.envUint("CONTENT_CHALLENGE_RESPONSE_DURATION");
         uint256 fundingTarget = vm.envUint("CONTENT_CHALLENGE_SIDE_FUNDING_TARGET");
@@ -55,19 +56,20 @@ contract DeployContentChallengeLayer is Script {
         if (responseDuration == 0 || responseDuration > type(uint64).max) revert InvalidResponseDuration();
         if (fundingTarget == 0) revert ZeroFundingTarget();
 
-        vm.startBroadcast(key);
-        arbitrator =
-            new KlerosOptimisticArbitratorAdapter(core, token, extraData, uint64(finalityDelay), arbitratorOwner);
+        vm.startBroadcast(deployer);
+        arbitrator = new KlerosOptimisticArbitratorAdapter(core, token, extraData, uint64(finalityDelay), deployer);
         registry = new StakeRegistry(token, deployer);
-        adapter = new HoneyApproveAndCallAdapter(token, registry);
         manager = new ContentChallengeManager(
             registry, arbitrator, treasury, fundingTarget, uint64(responseDuration), deployer
         );
-        registry.setManager(address(adapter), true);
-        registry.setManager(address(manager), true);
+        adapter = new HoneyApproveAndCallAdapter(token, registry, manager);
+        arbitrator.setDisputeRequester(address(manager), true);
+        registry.setDepositor(address(adapter), true);
+        registry.setManager(StakeContext.CONTENT_CHALLENGE, address(manager));
         manager.setIntentExecutor(address(adapter), true);
         registry.transferOwnership(registryOwner);
         manager.transferOwnership(managerOwner);
+        arbitrator.transferOwnership(arbitratorOwner);
         vm.stopBroadcast();
     }
 }

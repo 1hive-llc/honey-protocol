@@ -1,0 +1,133 @@
+{
+  "abi": [
+    {
+      "type": "constructor",
+      "inputs": [
+        {
+          "name": "identityRegistry_",
+          "type": "address",
+          "internalType": "contract IIdentityRegistry"
+        },
+        {
+          "name": "delegationRegistry_",
+          "type": "address",
+          "internalType": "contract IIdentityDelegationRegistry"
+        },
+        {
+          "name": "humanCourtId_",
+          "type": "uint96",
+          "internalType": "uint96"
+        },
+        {
+          "name": "automationCourtId_",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "automationCourtId",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "delegationRegistry",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IIdentityDelegationRegistry"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "humanCourtId",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "identityRegistry",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IIdentityRegistry"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "isEligible",
+      "inputs": [
+        {
+          "name": "juror",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "courtId",
+          "type": "uint96",
+          "internalType": "uint96"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "stakeIdentity",
+      "inputs": [
+        {
+          "name": "juror",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    }
+  ],
+  "selectors": {
+    "automationCourtId()": "0x197d1e1a",
+    "delegationRegistry()": "0x1fbdd72d",
+    "humanCourtId()": "0x2d9e46f2",
+    "identityRegistry()": "0x134e18f4",
+    "isEligible(address,uint96)": "0x7fe3b948",
+    "stakeIdentity(address)": "0xd3b59b08"
+  }
+}

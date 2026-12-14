@@ -16,11 +16,18 @@ contract RegistryArbitratorMock is IOptimisticArbitrator {
 
     event DisputeCreated(uint256 indexed disputeId, uint8 possibleRulings, bytes metadata);
 
-    function arbitrationCost() external pure returns (uint256) {
-        return 0;
+    error FeeAboveLimit();
+    uint256 public arbitrationCost;
+
+    function setFee(uint256 fee) external {
+        arbitrationCost = fee;
     }
 
-    function createDispute(uint8 possibleRulings, bytes calldata metadata) external returns (uint256 disputeId) {
+    function createDispute(uint8 possibleRulings, bytes calldata metadata, address, uint256 maxFee)
+        external
+        returns (uint256 disputeId)
+    {
+        if (arbitrationCost > maxFee) revert FeeAboveLimit();
         disputeId = nextDisputeId++;
         emit DisputeCreated(disputeId, possibleRulings, metadata);
     }
@@ -62,8 +69,11 @@ contract OptimisticIdentityRegistryTest is Test {
             stakeRegistry, arbitrator, BOND, BOND, BOND, CHALLENGE_DURATION, RESPONSE_DURATION, EXIT_DELAY
         );
 
-        vm.prank(owner);
-        stakeRegistry.setManager(address(registry), true);
+        vm.startPrank(owner);
+        stakeRegistry.setManager(StakeContext.IDENTITY_BOND, address(registry));
+        stakeRegistry.setManager(StakeContext.REGISTRY_CHALLENGE_BOND, address(registry));
+        stakeRegistry.setManager(StakeContext.REGISTRY_RESPONSE_BOND, address(registry));
+        vm.stopPrank();
 
         _fundAndDeposit(applicant, 100 ether);
         _fundAndDeposit(challenger, 100 ether);
@@ -89,23 +99,26 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(stakeRegistry.withdrawableBalanceOf(applicant), 90 ether);
     }
 
-    function testChallengedApplicationCanBeDefendedByAnyoneAndApplicantWinVerifies() public {
+    function testApplicantDefendsAndReceivesLosingChallengeBond() public {
         uint256 applicationId = _apply(applicant, "proof");
 
         vm.prank(challenger);
-        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("low-passport"));
+        registry.challengeApplication(applicationId, keccak256("low-passport"));
 
         vm.prank(defender);
-        registry.defendApplication(applicationId, keccak256("supporting-proof"));
+        vm.expectRevert(OptimisticIdentityRegistry.ChallengedIdentityOnly.selector);
+        registry.defendApplication(applicationId, keccak256("supporting-proof"), 0);
+        vm.prank(applicant);
+        uint256 disputeId = registry.defendApplication(applicationId, keccak256("supporting-proof"), 0);
 
         arbitrator.rule(disputeId, 1);
         registry.resolveApplication(applicationId);
 
         assertTrue(registry.isVerified(applicant));
         assertEq(stakeRegistry.lockedBalanceOf(applicant, StakeContext.IDENTITY_BOND), BOND);
-        assertEq(stakeRegistry.lockedBalanceOf(defender, StakeContext.REGISTRY_RESPONSE_BOND), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(applicant, StakeContext.REGISTRY_RESPONSE_BOND), 0);
         assertEq(stakeRegistry.lockedBalanceOf(challenger, StakeContext.REGISTRY_CHALLENGE_BOND), 0);
-        assertEq(token.balanceOf(defender), 10 ether); // defender received slashed challenge bond externally
+        assertEq(token.balanceOf(applicant), 10 ether);
         assertEq(stakeRegistry.totalBalanceOf(challenger), 90 ether);
     }
 
@@ -113,20 +126,115 @@ contract OptimisticIdentityRegistryTest is Test {
         uint256 applicationId = _apply(applicant, "proof");
 
         vm.prank(challenger);
-        uint256 disputeId = registry.challengeApplication(applicationId, keccak256("bad-proof"));
+        registry.challengeApplication(applicationId, keccak256("bad-proof"));
 
-        vm.prank(defender);
-        registry.defendApplication(applicationId, keccak256("weak-defense"));
+        vm.prank(applicant);
+        uint256 disputeId = registry.defendApplication(applicationId, keccak256("weak-defense"), 0);
 
         arbitrator.rule(disputeId, 2);
         registry.resolveApplication(applicationId);
 
         assertFalse(registry.isVerified(applicant));
         assertEq(uint256(registry.statusOf(applicant)), uint256(IIdentityRegistry.IdentityStatus.Revoked));
-        assertEq(stakeRegistry.totalBalanceOf(applicant), 90 ether);
-        assertEq(stakeRegistry.totalBalanceOf(defender), 90 ether);
+        assertEq(stakeRegistry.totalBalanceOf(applicant), 80 ether);
         assertEq(stakeRegistry.totalBalanceOf(challenger), 100 ether);
         assertEq(token.balanceOf(challenger), 20 ether);
+    }
+
+    function testNoDecisionClosesApplicationAndReleasesEveryBond() public {
+        uint256 applicationId = _apply(applicant, "proof");
+        vm.prank(challenger);
+        registry.challengeApplication(applicationId, keccak256("challenge"));
+        vm.prank(applicant);
+        uint256 disputeId = registry.defendApplication(applicationId, keccak256("response"), 0);
+
+        arbitrator.rule(disputeId, 0);
+        registry.resolveApplication(applicationId);
+
+        assertFalse(registry.isVerified(applicant));
+        assertEq(stakeRegistry.lockedBalanceOf(applicant), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
+        _apply(applicant, "new proof");
+    }
+
+    function testNoDecisionClosesMemberChallengeAndAllowsExit() public {
+        _verifyUnchallenged(member);
+        vm.prank(challenger);
+        uint256 challengeId = registry.challengeMember(member, keccak256("challenge"));
+        vm.prank(member);
+        uint256 disputeId = registry.defendMember(challengeId, keccak256("response"), 0);
+
+        arbitrator.rule(disputeId, 0);
+        registry.resolveMemberChallenge(challengeId);
+        assertEq(registry.activeMemberChallengeOf(member), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
+        vm.prank(member);
+        registry.requestExit();
+        vm.warp(block.timestamp + EXIT_DELAY);
+        vm.prank(member);
+        registry.finalizeExit();
+        assertEq(stakeRegistry.lockedBalanceOf(member), 0);
+    }
+
+    function testApplicationFinalizationWaitsForAnAffordableFee() public {
+        uint256 id = _apply(applicant, "proof");
+        arbitrator.setFee(BOND + 1);
+        vm.warp(block.timestamp + CHALLENGE_DURATION);
+        vm.expectRevert(OptimisticIdentityRegistry.ArbitrationFeeExceedsBonds.selector);
+        registry.finalizeApplication(id);
+        assertFalse(registry.isVerified(applicant));
+        arbitrator.setFee(BOND);
+        registry.finalizeApplication(id);
+        assertTrue(registry.isVerified(applicant));
+    }
+
+    function testAnApprovedApplicationWaitsForAnAffordableFee() public {
+        uint256 id = _apply(applicant, "proof");
+        vm.prank(challenger);
+        registry.challengeApplication(id, keccak256("challenge"));
+        vm.prank(applicant);
+        uint256 disputeId = registry.defendApplication(id, keccak256("response"), 0);
+        arbitrator.rule(disputeId, 1);
+        arbitrator.setFee(BOND + 1);
+        vm.expectRevert(OptimisticIdentityRegistry.ArbitrationFeeExceedsBonds.selector);
+        registry.resolveApplication(id);
+        assertFalse(registry.isVerified(applicant));
+
+        arbitrator.setFee(BOND);
+        registry.resolveApplication(id);
+        assertTrue(registry.isVerified(applicant));
+    }
+
+    function testApplicationDefaultUsesTheOpeningQuote() public {
+        uint256 id = _apply(applicant, "proof");
+        arbitrator.setFee(BOND + 1);
+        vm.prank(challenger);
+        registry.challengeApplication(id, keccak256("challenge"));
+        arbitrator.setFee(BOND);
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        registry.claimApplicationDefault(id);
+        assertFalse(registry.isVerified(applicant));
+        assertEq(stakeRegistry.lockedBalanceOf(applicant), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
+    }
+
+    function testMemberDefaultUsesTheOpeningQuote() public {
+        _verifyUnchallenged(member);
+        arbitrator.setFee(BOND + 1);
+        vm.prank(challenger);
+        uint256 id = registry.challengeMember(member, keccak256("challenge"));
+        vm.prank(member);
+        vm.expectRevert(RegistryArbitratorMock.FeeAboveLimit.selector);
+        registry.defendMember(id, keccak256("response"), type(uint256).max);
+
+        arbitrator.setFee(BOND);
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        registry.claimMemberChallengeDefault(id);
+        assertTrue(registry.isVerified(member));
+        assertEq(registry.activeMemberChallengeOf(member), 0);
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+        assertEq(stakeRegistry.lockedBalanceOf(challenger), 0);
     }
 
     function testApplicationDefaultIfNobodyDefends() public {
@@ -134,6 +242,7 @@ contract OptimisticIdentityRegistryTest is Test {
 
         vm.prank(challenger);
         registry.challengeApplication(applicationId, keccak256("bad-proof"));
+        assertEq(arbitrator.nextDisputeId(), 1);
 
         vm.warp(block.timestamp + RESPONSE_DURATION);
         registry.claimApplicationDefault(applicationId);
@@ -144,14 +253,17 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(token.balanceOf(challenger), 10 ether);
     }
 
-    function testMemberChallengeCanBeDefendedByAnyoneAndMemberWinKeepsVerification() public {
+    function testMemberDefendsAndReceivesLosingChallengeBond() public {
         _verifyUnchallenged(member);
 
         vm.prank(challenger);
         uint256 challengeId = registry.challengeMember(member, keccak256("member-suspicious"));
 
         vm.prank(defender);
-        uint256 disputeId = registry.defendMember(challengeId, keccak256("member-defense"));
+        vm.expectRevert(OptimisticIdentityRegistry.ChallengedIdentityOnly.selector);
+        registry.defendMember(challengeId, keccak256("member-defense"), 0);
+        vm.prank(member);
+        uint256 disputeId = registry.defendMember(challengeId, keccak256("member-defense"), 0);
 
         arbitrator.rule(disputeId, 1);
         registry.resolveMemberChallenge(challengeId);
@@ -159,7 +271,7 @@ contract OptimisticIdentityRegistryTest is Test {
         assertTrue(registry.isVerified(member));
         assertEq(registry.activeMemberChallengeOf(member), 0);
         assertEq(stakeRegistry.lockedBalanceOf(member, StakeContext.IDENTITY_BOND), BOND);
-        assertEq(token.balanceOf(defender), 10 ether);
+        assertEq(token.balanceOf(member), 10 ether);
     }
 
     function testMemberChallengeDefaultRemovesAndSlashesIdentityBond() public {
@@ -197,6 +309,28 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(stakeRegistry.withdrawableBalanceOf(member), 100 ether);
     }
 
+    function testExitDisablesEligibilityWhileItsBondRemainsChallengeable() public {
+        _verifyUnchallenged(member);
+        vm.prank(member);
+        registry.requestExit();
+        assertFalse(registry.isVerified(member));
+        assertFalse(registry.hasUniqueUserId(member));
+        assertEq(uint256(registry.statusOf(member)), uint256(IIdentityRegistry.IdentityStatus.Exiting));
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+        vm.prank(challenger);
+        uint256 challengeId = registry.challengeMember(member, keccak256("review"));
+
+        vm.warp(block.timestamp + RESPONSE_DURATION);
+        registry.claimMemberChallengeDefault(challengeId);
+        assertEq(registry.exitAvailableAt(member), 0);
+        _verifyUnchallenged(member);
+        assertEq(registry.exitAvailableAt(member), 0);
+        vm.prank(member);
+        vm.expectRevert(OptimisticIdentityRegistry.InvalidStatus.selector);
+        registry.finalizeExit();
+        assertEq(stakeRegistry.lockedBalanceOf(member), BOND);
+    }
+
     function testExitPausedByActiveChallenge() public {
         _verifyUnchallenged(member);
 
@@ -229,6 +363,9 @@ contract OptimisticIdentityRegistryTest is Test {
         vm.startPrank(account);
         token.approve(address(stakeRegistry), type(uint256).max);
         stakeRegistry.deposit(amount);
+        stakeRegistry.approveManager(StakeContext.IDENTITY_BOND, address(registry), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.REGISTRY_CHALLENGE_BOND, address(registry), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.REGISTRY_RESPONSE_BOND, address(registry), type(uint256).max);
         vm.stopPrank();
     }
 }

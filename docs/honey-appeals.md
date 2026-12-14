@@ -1,30 +1,45 @@
-# Honey-funded appeals — local source candidate
+# Honey-funded appeals
 
-The selected Honey configuration uses Honey for both staking and dispute fees. The core and classic dispute kit now support ERC20 appeals in the same token as the dispute's initial round, without converting user funds to native currency. Native gas is separate.
+Honey pays staking collateral and dispute fees. The core and Classic dispute kit
+support ERC20 appeals in the same token as a dispute's initial round. Native gas
+is separate.
 
 ## Contract surface
 
-- Core `getDisputeFeeToken(disputeId)` identifies the immutable-in-lifecycle fee currency from round zero.
-- Core `appealCostInFeeToken(disputeId)` quotes the current appeal cost in that currency. Existing `appealCost` remains native-denominated for upstream callers.
-- Classic `fundAppealWithToken(disputeId,choice,maxAmount)` pulls only the remaining required contribution, after the participant grants an allowance. Excess remains in the participant's wallet.
-- Classic calls core `appealWithToken` once two choices are funded. The core accepts only the current dispute kit, pulls the fee, and stores the same currency on the new round, including a court jump.
-- Existing `withdrawFeesAndRewards` returns the dispute's token. Core juror payouts use each round's stored fee token. Failed ERC20 transfers in the new funding/withdrawal paths revert rather than losing the claim.
-- Payable native funding rejects ERC20 disputes. ERC20 funding rejects native disputes. No storage layout changes were introduced.
-
-This adds an ERC20 path to the fork rather than removing upstream native APIs. Honey-only deployment must select Honey as staking and initial-dispute fee token and constrain allowed arbitrables/dispute kits accordingly. Presence of the new methods alone is not proof of a Honey-only deployed configuration.
+- `getDisputeFeeToken(disputeId)` reads the fee currency from round zero.
+- `appealCostInFeeToken(disputeId)` quotes the current cost in that currency.
+  `appealCost` remains native-denominated.
+- `fundAppealWithToken(disputeId,choice,maxAmount)` uses the participant's
+  allowance and pulls up to the remaining required contribution.
+- Classic calls `appealWithToken` when two choices are funded. The core accepts
+  the current dispute kit and records the existing currency on the new round,
+  including jumps between Disputes policies.
+- `withdrawFeesAndRewards` and core Keeper payouts use each round's fee token.
+  Failed ERC20 transfers in the funding and withdrawal paths revert.
+- Native and ERC20 funding each apply to disputes opened in the matching currency.
+  Use the [deployment checker](deployment.md#read-only-check) to confirm Honey
+  fees and the authorized arbitrables.
 
 ## Limits and prerequisites
 
-The existing converter still determines quotes from native-denominated court parameters. Quotes can change during partial funding; contributed balances remain token-denominated. There is no new fixed-rate or quote-snapshot policy. Honey is treated as a trusted standard ERC20; fee-on-transfer/rebasing or callback-bearing tokens are not an approved configuration.
+Currency conversion determines quotes from native-denominated policy parameters.
+Quotes can change during partial funding while contributed balances stay
+denominated in the fee token. The Honey token uses MiniMe approval and transfer
+semantics. Its controller can participate in approvals and transfers and can
+restrict them. Exercise controller failures, zero-first approvals and payouts
+in the token rehearsal. The local fixtures do not replicate the deployed controller.
 
-Only the modified classic kit is covered here. Court jumps within that kit are tested through settlement; other dispute-kit jumps require separate compatibility proof before enabling them. Existing deployments with mixed historical round currencies are not supported by this fresh-deployment candidate. The modified source remains uncommitted; this is not a release or deployment authorization.
+Core, sortition and the Classic kit have local changes against the pinned upstream
+revision. Sortition adds state for the weighting strategy, raw stakes, identity
+trees, position bindings and the first-stake flag. The fork also adds governance
+and allowlist state. Use fresh proxies. Preserve historical disputes under their
+original contracts and currencies.
 
-The Agreement-compatible arbitration adapter, complete Honey-only collateral/configuration verification, CLI transaction builders and WalletConnect/device UAT remain separate unfinished work.
-
-## Evidence
-
-`forge test` at the root: 105 tests passed, no failures/skips. Focused Honey suite covers partial funding, excess caps, successful appeals and refunds/rewards, court jump, juror payout, native/token mismatch, absent allowance, expiry and paused withdrawal. Existing identity-sortition suite still passes.
-
-Upstream contracts directory: `forge test --match-contract 'KlerosCore_AppealsTest|KlerosCore_ExecutionTest|KlerosCore_DisputesTest'`: 42 tests passed. This preserves native appeal/dispute/execution regression evidence, not all upstream tests.
-
-Root optimizer profile produces Core below the 24,576-byte runtime limit; the upstream Foundry 10,000-run test profile exceeds it and is not a deployable artifact. Any release must pin compiler/settings and recheck actual artifact size. No contract deployment or transactions were performed.
+Classic-to-Classic appeal jumps, partial funding and refunds, excess contribution
+caps, Keeper payouts, missing allowance, token mismatch, expiration and paused
+withdrawal are covered by [the Honey appeal tests](../test/HoneyAppeals.t.sol).
+Use `npm run check` for the current root totals and the opt-in
+[Agreement fixture guide](../test/fixtures/agreement/README.md) for that suite.
+The earlier upstream run reported 42 tests across appeals, execution and disputes.
+Use the repository compiler profile and verify the core implementation size
+against the chain's runtime bytecode limit before deployment.

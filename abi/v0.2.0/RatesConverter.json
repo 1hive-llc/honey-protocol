@@ -1,0 +1,224 @@
+{
+  "abi": [
+    {
+      "type": "constructor",
+      "inputs": [
+        {
+          "name": "_owner",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_rateInEth",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "_rateDecimals",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "acceptOwnership",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeCurrencyRates",
+      "inputs": [
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_rateInEth",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "_rateDecimals",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "changeOwner",
+      "inputs": [
+        {
+          "name": "_owner",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "convert",
+      "inputs": [
+        {
+          "name": "_toToken",
+          "type": "address",
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_amountInEth",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "currencyRates",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "contract IERC20"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "rateInEth",
+          "type": "uint64",
+          "internalType": "uint64"
+        },
+        {
+          "name": "rateDecimals",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "owner",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "pendingOwner",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "event",
+      "name": "NewCurrencyRate",
+      "inputs": [
+        {
+          "name": "_feeToken",
+          "type": "address",
+          "indexed": true,
+          "internalType": "contract IERC20"
+        },
+        {
+          "name": "_rateInEth",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        },
+        {
+          "name": "_rateDecimals",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "uint8"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "OwnershipTransferStarted",
+      "inputs": [
+        {
+          "name": "owner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "pendingOwner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "OwnershipTransferred",
+      "inputs": [
+        {
+          "name": "previousOwner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "newOwner",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "error",
+      "name": "OwnerOnly",
+      "inputs": []
+    }
+  ],
+  "selectors": {
+    "acceptOwnership()": "0x79ba5097",
+    "changeCurrencyRates(address,uint64,uint8)": "0x82d02237",
+    "changeOwner(address)": "0xa6f9dae1",
+    "convert(address,uint256)": "0x67c6e39c",
+    "currencyRates(address)": "0x0219da79",
+    "owner()": "0x8da5cb5b",
+    "pendingOwner()": "0xe30c3978"
+  }
+}

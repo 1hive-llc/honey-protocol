@@ -20,8 +20,9 @@ contract RatesConverter is IRatesConverter {
     // *             Storage               * //
     // ************************************* //
 
-    address public owner = msg.sender;
+    address public owner;
     mapping(IERC20 => CurrencyRate) public currencyRates; // The rate of each token denominated in ETH.
+    address public pendingOwner;
 
     // ************************************* //
     // *              Events               * //
@@ -32,6 +33,23 @@ contract RatesConverter is IRatesConverter {
     /// @param _rateInEth The new rate of the fee token in ETH.
     /// @param _rateDecimals The new decimals of the fee token rate.
     event NewCurrencyRate(IERC20 indexed _feeToken, uint64 _rateInEth, uint8 _rateDecimals);
+
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
+
+    // ************************************* //
+    // *            Constructor            * //
+    // ************************************* //
+
+    constructor(address _owner, IERC20 _feeToken, uint64 _rateInEth, uint8 _rateDecimals) {
+        owner = _owner == address(0) ? msg.sender : _owner;
+        emit OwnershipTransferred(address(0), owner);
+        if (address(_feeToken) != address(0)) {
+            currencyRates[_feeToken].rateInEth = _rateInEth;
+            currencyRates[_feeToken].rateDecimals = _rateDecimals;
+            emit NewCurrencyRate(_feeToken, _rateInEth, _rateDecimals);
+        }
+    }
 
     // ************************************* //
     // *        Function Modifiers         * //
@@ -49,7 +67,16 @@ contract RatesConverter is IRatesConverter {
     /// @notice Changes the owner of the contract.
     /// @param _owner The new owner.
     function changeOwner(address _owner) external onlyByOwner {
-        owner = _owner;
+        require(_owner.code.length > 0, OwnerOnly());
+        pendingOwner = _owner;
+        emit OwnershipTransferStarted(owner, _owner);
+    }
+
+    function acceptOwnership() external {
+        require(msg.sender == pendingOwner, OwnerOnly());
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
     }
 
     /// @notice Changes the currency rate of a fee token.

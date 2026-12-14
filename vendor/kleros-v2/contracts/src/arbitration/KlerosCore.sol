@@ -118,6 +118,8 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     bool public arbitrableWhitelistEnabled; // Whether the arbitrable whitelist is enabled.
     IERC721 public jurorNft; // Eligible jurors NFT.
     IRatesConverter public ratesConverter; // Contract to convert ETH value to fee tokens.
+    address public pendingOwner;
+    uint256 public arbitrableWhitelistCount; // Exact entries for this fresh-deployment configuration.
 
     // ************************************* //
     // *              Events               * //
@@ -336,6 +338,11 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
         owner = _owner;
         guardian = _guardian;
         pinakion = _pinakion;
+        if (address(_pinakion) == address(0)) {
+            // Staged deployments enable staking and authorize arbitrables only after configuration.
+            paused = true;
+            arbitrableWhitelistEnabled = true;
+        }
         jurorProsecutionModule = _jurorProsecutionModule;
         sortitionModule = _sortitionModuleAddress;
         wNative = _wNative;
@@ -441,8 +448,20 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     /// @notice Changes the `owner` storage variable.
     /// @param _owner The new value for the `owner` storage variable.
     function changeOwner(address payable _owner) external onlyByOwner {
-        owner = _owner;
+        require(_owner.code.length > 0, OwnerOnly());
+        pendingOwner = _owner;
+        emit OwnershipTransferStarted(owner, _owner);
     }
+
+    function acceptOwnership() external {
+        require(msg.sender == pendingOwner, OwnerOnly());
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = payable(msg.sender);
+        delete pendingOwner;
+    }
+
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
     /// @notice Changes the `guardian` storage variable.
     /// @param _guardian The new value for the `guardian` storage variable.
@@ -647,8 +666,14 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     /// @param _arbitrable Arbitrable address.
     /// @param _allowed Whether add or remove permission.
     function changeArbitrableWhitelist(address _arbitrable, bool _allowed) external onlyByOwner {
+        if (arbitrableWhitelist[_arbitrable] == _allowed) return;
         arbitrableWhitelist[_arbitrable] = _allowed;
+        if (_allowed) ++arbitrableWhitelistCount;
+        else if (arbitrableWhitelistCount != 0) --arbitrableWhitelistCount;
+        emit ArbitrableWhitelistChanged(_arbitrable, _allowed);
     }
+
+    event ArbitrableWhitelistChanged(address indexed arbitrable, bool allowed);
 
     /// @notice Enables or disables the arbitrable whitelist.
     function changeArbitrableWhitelistEnabled(bool _enabled) external onlyByOwner {
@@ -1246,7 +1271,7 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     function appealCostInFeeToken(uint256 _disputeID) public view returns (uint256) {
         IERC20 token = getDisputeFeeToken(_disputeID);
         uint256 cost = appealCost(_disputeID);
-        return token == NATIVE_CURRENCY ? cost : convertEthToTokenAmount(token, cost);
+        return token == NATIVE_CURRENCY || cost == NON_PAYABLE_AMOUNT ? cost : convertEthToTokenAmount(token, cost);
     }
 
     /// @notice Gets the start and the end of a specified dispute's current appeal period.
@@ -1348,10 +1373,12 @@ contract KlerosCore is IArbitratorV2, Initializable, UUPSProxiable {
     /// @param _courtID The ID of the court to get the times from.
     /// @return timesPerPeriod The timesPerPeriod array for the given court.
     function getTimesPerPeriod(uint96 _courtID) external view returns (uint256[4] memory timesPerPeriod) {
-        AdditionalCourtParams storage courtParams = courts[_courtID].additionalCourtParamsChanges[
-            courts[_courtID].additionalCourtParamsChanges.length - 1
-        ];
-        timesPerPeriod = courtParams.timesPerPeriod;
+        return getCurrentCourtParams(_courtID).timesPerPeriod;
+    }
+
+    function getCurrentCourtParams(uint96 _courtID) public view returns (AdditionalCourtParams memory) {
+        AdditionalCourtParams[] storage changes = courts[_courtID].additionalCourtParamsChanges;
+        return changes[changes.length - 1];
     }
 
     // ************************************* //

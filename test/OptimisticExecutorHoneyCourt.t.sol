@@ -7,8 +7,8 @@ import {MockTarget} from "../src/mocks/MockTarget.sol";
 import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {StakeContext} from "../src/staking/StakeContext.sol";
 import {IdentityRegistry} from "../src/identity/IdentityRegistry.sol";
-import {StakeWeightStrategy} from "../src/court/StakeWeightStrategy.sol";
-import {HoneyCourtMVP} from "../src/court/HoneyCourtMVP.sol";
+import {StakeWeightStrategy} from "../src/mocks/StakeWeightStrategy.sol";
+import {HoneyCourtMVP} from "../src/mocks/HoneyCourtMVP.sol";
 import {OptimisticExecutor} from "../src/optimistic/OptimisticExecutor.sol";
 
 contract OptimisticExecutorHoneyCourtTest is Test {
@@ -40,7 +40,9 @@ contract OptimisticExecutorHoneyCourtTest is Test {
         executor = new OptimisticExecutor(owner);
         target = new MockTarget();
 
-        stakeRegistry.setManager(address(court), true);
+        stakeRegistry.setManager(StakeContext.HUMAN_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.STAKE_COURT_ACTIVE, address(court));
+        stakeRegistry.setManager(StakeContext.ESCALATION_BOND, address(court));
         executor.createAgreement(
             token,
             court,
@@ -109,7 +111,7 @@ contract OptimisticExecutorHoneyCourtTest is Test {
         executor.challengeAction(actionId, 0, "ipfs://challenge");
 
         vm.prank(submitter);
-        executor.disputeAction(actionId, "ipfs://defense");
+        executor.disputeAction(actionId, "ipfs://defense", 0);
     }
 
     function _fundApproveAndDeposit(address account, uint256 amount) internal {
@@ -118,6 +120,9 @@ contract OptimisticExecutorHoneyCourtTest is Test {
         token.approve(address(executor), type(uint256).max);
         token.approve(address(stakeRegistry), type(uint256).max);
         stakeRegistry.deposit(amount);
+        stakeRegistry.approveManager(StakeContext.HUMAN_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.STAKE_COURT_ACTIVE, address(court), type(uint256).max);
+        stakeRegistry.approveManager(StakeContext.ESCALATION_BOND, address(court), type(uint256).max);
         vm.stopPrank();
     }
 }

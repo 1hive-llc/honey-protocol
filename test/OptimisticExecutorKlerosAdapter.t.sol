@@ -5,6 +5,9 @@ import {IERC20 as KlerosIERC20} from "@openzeppelin/contracts/token/ERC20/IERC20
 import {KlerosCore_TestBase} from "../vendor/kleros-v2/contracts/test/foundry/KlerosCore_TestBase.sol";
 import {MockERC20} from "../src/mocks/MockERC20.sol";
 import {MockTarget} from "../src/mocks/MockTarget.sol";
+import {OptimisticIdentityRegistry} from "../src/identity/OptimisticIdentityRegistry.sol";
+import {StakeContext} from "../src/staking/StakeContext.sol";
+import {StakeRegistry} from "../src/staking/StakeRegistry.sol";
 import {OptimisticExecutor} from "../src/optimistic/OptimisticExecutor.sol";
 import {
     IKlerosCoreForOptimisticAdapter,
@@ -42,9 +45,10 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
         ratesConverter.changeCurrencyRates(KlerosIERC20(address(bondToken)), uint64(0.01 ether), 18);
         vm.prank(owner);
         core.changeAcceptedFeeTokens(KlerosIERC20(address(bondToken)), true);
-        bondToken.mint(address(adapter), 100 ether);
 
         executor = new OptimisticExecutor(owner);
+        vm.prank(owner);
+        adapter.setDisputeRequester(address(executor), true);
         target = new MockTarget();
 
         vm.prank(owner);
@@ -74,7 +78,141 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
         assertEq(target.value(), 42);
     }
 
+    function testNoDecisionRefundsActionBondsWithoutExecution() public {
+        uint256 actionId = _scheduleChallengeAndDispute();
+        _drawVoteAndExecuteKlerosRuling(0, 0);
+        vm.warp(block.timestamp + 1 days);
+        executor.resolve(actionId);
+        assertEq(bondToken.balanceOf(submitter), 100 ether - adapter.arbitrationCost());
+        assertEq(bondToken.balanceOf(challenger), 100 ether);
+        assertEq(bondToken.balanceOf(address(executor)), 0);
+        assertEq(target.value(), 0);
+        vm.expectRevert(OptimisticExecutor.NotExecutable.selector);
+        executor.execute(actionId);
+    }
+
+    function testArbitrationFeeComesFromTheDisputeOpener() public {
+        uint256 existingBalance = 100 ether;
+        bondToken.mint(address(adapter), existingBalance);
+
+        uint256 actionId = _scheduleAndChallenge();
+        uint256 fee = adapter.arbitrationCost();
+        vm.expectEmit(true, true, true, true, address(adapter));
+        emit KlerosOptimisticArbitratorAdapter.ArbitrationFeePaid(0, submitter, address(bondToken), fee);
+        vm.prank(submitter);
+        executor.disputeAction(actionId, "ipfs://defense", fee);
+
+        assertEq(bondToken.balanceOf(address(adapter)), existingBalance);
+        assertEq(bondToken.balanceOf(submitter), 100 ether - actionBond - fee);
+        assertEq(bondToken.balanceOf(address(core)), fee);
+        assertEq(adapter.arbitrationFeePaid(0), fee);
+    }
+
+    function testExecutorRoutesEvidenceThroughItsOwnDispute() public {
+        uint256 actionId = _scheduleAndChallenge();
+        vm.expectEmit(true, true, false, true, address(adapter));
+        emit KlerosOptimisticArbitratorAdapter.EvidenceSubmitted(0, submitter, bytes("ipfs://defense"));
+        vm.expectEmit(true, true, false, true, address(adapter));
+        emit KlerosOptimisticArbitratorAdapter.EvidenceSubmitted(0, challenger, bytes("ipfs://challenge"));
+        vm.prank(submitter);
+        executor.disputeAction(actionId, "ipfs://defense", type(uint256).max);
+        assertEq(adapter.disputeRequester(0), address(executor));
+    }
+
+    function testDisputeOpeningIsAtomicWhenGasIsLimited() public {
+        uint256 actionId = _scheduleAndChallenge();
+        uint256 fee = adapter.arbitrationCost();
+
+        vm.prank(submitter);
+        vm.expectRevert();
+        executor.disputeAction{gas: 100_000}(actionId, "ipfs://defense", fee);
+
+        (,,,,,,, OptimisticExecutor.ActionStatus status,,) = executor.getAction(actionId);
+        assertEq(uint256(status), uint256(OptimisticExecutor.ActionStatus.Challenged));
+        assertEq(adapter.nextLocalDisputeId(), 0);
+        assertEq(bondToken.balanceOf(submitter), 100 ether - actionBond);
+        vm.prank(submitter);
+        assertEq(executor.disputeAction(actionId, "ipfs://defense", fee), 0);
+        assertEq(adapter.nextLocalDisputeId(), 1);
+    }
+
+    function testDisputeOpeningHonorsSignedFeeLimit() public {
+        uint256 actionId = _scheduleAndChallenge();
+        uint256 fee = adapter.arbitrationCost();
+        vm.prank(submitter);
+        vm.expectRevert(
+            abi.encodeWithSelector(KlerosOptimisticArbitratorAdapter.FeeLimitExceeded.selector, fee, fee - 1)
+        );
+        executor.disputeAction(actionId, "ipfs://defense", fee - 1);
+        assertEq(adapter.nextLocalDisputeId(), 0);
+        assertEq(bondToken.balanceOf(submitter), 100 ether - actionBond);
+    }
+
+    function testMemberDefenseOpeningIsAtomicWhenGasIsLimited() public {
+        StakeRegistry ledger = new StakeRegistry(bondToken, owner);
+        OptimisticIdentityRegistry identities =
+            new OptimisticIdentityRegistry(ledger, adapter, actionBond, actionBond, actionBond, 1 days, 1 days, 1 days);
+        vm.startPrank(owner);
+        adapter.setDisputeRequester(address(identities), true);
+        ledger.setManager(StakeContext.IDENTITY_BOND, address(identities));
+        ledger.setManager(StakeContext.REGISTRY_CHALLENGE_BOND, address(identities));
+        ledger.setManager(StakeContext.REGISTRY_RESPONSE_BOND, address(identities));
+        vm.stopPrank();
+        vm.startPrank(submitter);
+        bondToken.approve(address(ledger), 2 * actionBond);
+        ledger.deposit(2 * actionBond);
+        ledger.approveManager(StakeContext.IDENTITY_BOND, address(identities), actionBond);
+        ledger.approveManager(StakeContext.REGISTRY_RESPONSE_BOND, address(identities), actionBond);
+        uint256 applicationId = identities.applyForVerification(keccak256("application"));
+        vm.stopPrank();
+        vm.warp(block.timestamp + 1 days);
+        identities.finalizeApplication(applicationId);
+
+        vm.startPrank(challenger);
+        bondToken.approve(address(ledger), actionBond);
+        ledger.deposit(actionBond);
+        ledger.approveManager(StakeContext.REGISTRY_CHALLENGE_BOND, address(identities), actionBond);
+        uint256 challengeId = identities.challengeMember(submitter, keccak256("challenge"));
+        vm.stopPrank();
+
+        uint256 fee = adapter.arbitrationCost();
+        vm.prank(submitter);
+        vm.expectRevert();
+        identities.defendMember{gas: 100_000}(challengeId, keccak256("response"), fee);
+        assertEq(ledger.lockedBalanceOf(submitter), actionBond);
+        assertEq(adapter.nextLocalDisputeId(), 0);
+
+        vm.prank(submitter);
+        assertEq(identities.defendMember(challengeId, keccak256("response"), fee), 0);
+        assertEq(ledger.lockedBalanceOf(submitter), 2 * actionBond);
+        assertEq(adapter.nextLocalDisputeId(), 1);
+    }
+
+    function testScheduledActionKeepsOriginalChallengeBondAndResponseWindow() public {
+        uint256 actionId = _scheduleAction();
+        vm.prank(owner);
+        executor.setAgreement(1, bondToken, adapter, actionBond, 2 * actionBond, 1 days, 2 days, 3 days, "new", true);
+        uint256 challengedAt = block.timestamp;
+        vm.prank(challenger);
+        uint256 challengeId = executor.challengeAction(actionId, 0, "ipfs://challenge");
+        (,, uint256 bond,, uint64 deadline,,) = executor.challenges(challengeId);
+        assertEq(bond, actionBond);
+        assertEq(deadline, challengedAt + 1 days);
+    }
+
     function _scheduleChallengeAndDispute() internal returns (uint256 actionId) {
+        actionId = _scheduleAndChallenge();
+        vm.prank(submitter);
+        executor.disputeAction(actionId, "ipfs://defense", type(uint256).max);
+    }
+
+    function _scheduleAndChallenge() internal returns (uint256 actionId) {
+        actionId = _scheduleAction();
+        vm.prank(challenger);
+        executor.challengeAction(actionId, 0, "ipfs://challenge");
+    }
+
+    function _scheduleAction() internal returns (uint256 actionId) {
         address[] memory targets = new address[](1);
         targets[0] = address(target);
         uint256[] memory values = new uint256[](1);
@@ -83,10 +221,6 @@ contract OptimisticExecutorKlerosAdapterTest is KlerosCore_TestBase {
 
         vm.prank(submitter);
         actionId = executor.scheduleAction(1, targets, values, calldatas, "ipfs://action");
-        vm.prank(challenger);
-        executor.challengeAction(actionId, 0, "ipfs://challenge");
-        vm.prank(submitter);
-        executor.disputeAction(actionId, "ipfs://defense");
     }
 
     function _drawVoteAndExecuteKlerosRuling(uint256 klerosDisputeId, uint256 ruling) internal {

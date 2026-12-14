@@ -5,7 +5,8 @@ interface IIdentityRegistry {
     enum IdentityStatus {
         None,
         Verified,
-        Revoked
+        Revoked,
+        Exiting
     }
 
     function isVerified(address account) external view returns (bool);
