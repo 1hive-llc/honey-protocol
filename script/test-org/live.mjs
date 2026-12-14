@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,11 +12,15 @@ const { values: options } = parseArgs({ options: {
   operator: { type: 'string' }, deployer: { type: 'string' }, keeper: { type: 'string' },
   voter: { type: 'string' }, 'run-dir': { type: 'string' }, 'rpc-url': { type: 'string' },
   'second-rpc': { type: 'string' }, fork: { type: 'boolean' }, help: { type: 'boolean' },
+  yes: { type: 'boolean' },
 } });
 if (options.help) {
   console.log('Usage: script/test-org/live.sh --operator ALIAS --keeper ALIAS [--deployer ALIAS] [--voter ALIAS]');
   console.log('  [--run-dir cache/disputes-local/NAME] [--rpc-url URL] [--second-rpc URL]');
+  console.log('  [--yes]');
   console.log('  By default the operator also votes, stakes, and deploys Disputes.');
+  console.log('  --yes asks for each keystore password once at the start and broadcasts each');
+  console.log('  transaction after printing it. Review pauses still wait for confirmation.');
   console.log('  For local Anvil only, add --fork and pass impersonated addresses in place of aliases.');
   process.exit(0);
 }
@@ -53,12 +58,50 @@ const run = (program, args, env = {}) => execFileSync(program, args, {
   env: { ...process.env, ...env },
 }).trim();
 const cast = (...args) => run('cast', args);
+// With --yes, keystore passwords stay in memory. cast only accepts a regular password file, so each
+// signing call writes one into a private 0700 directory and deletes it as soon as cast exits.
+// Passwords never reach argv, the environment or the run directory.
+const passwords = new Map();
+let secretDir;
+process.on('exit', () => { if (secretDir) rmSync(secretDir, { recursive: true, force: true }); });
+function castSigned(alias, ...args) {
+  if (!passwords.has(alias)) return cast(...args);
+  secretDir ??= mkdtempSync(resolve(tmpdir(), 'honey-live-'));
+  const path = resolve(secretDir, 'password');
+  writeFileSync(path, passwords.get(alias), { mode: 0o600, flag: 'wx' });
+  try {
+    // ETH_PASSWORD holds the file path (cast's --password-file), so positional arguments stay last.
+    return run('cast', args, { ETH_PASSWORD: path });
+  } finally {
+    rmSync(path, { force: true });
+  }
+}
+function hidden(question) {
+  process.stdout.write(question);
+  const tty = (flag) => spawnSync('stty', [flag], { stdio: ['inherit', 'ignore', 'ignore'] });
+  tty('-echo');
+  const char = Buffer.alloc(1);
+  const bytes = [];
+  try {
+    for (;;) {
+      if (!readSync(0, char, 0, 1, null)) throw new Error('Stopped at password prompt.');
+      if (char[0] === 10 || char[0] === 13) break;
+      bytes.push(char[0]);
+    }
+  } finally {
+    tty('echo');
+    process.stdout.write('\n');
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
 const address = (s) => {
   assert(/^0x[0-9a-f]{40}$/i.test(s) && BigInt(s), 'Expected a nonzero public address');
   return s.toLowerCase();
 };
-const identities = Object.fromEntries([...new Set(['operator', 'deployer', 'keeper', 'voter'].map((role) => options[role]))]
-  .map((alias) => [alias, address(fork ? alias : cast('wallet', 'address', '--account', alias))]));
+const aliases = [...new Set(['operator', 'deployer', 'keeper', 'voter'].map((role) => options[role]))];
+if (options.yes && !fork) for (const alias of aliases) passwords.set(alias, hidden('Keystore password for ' + alias + ': '));
+const identities = Object.fromEntries(aliases
+  .map((alias) => [alias, address(fork ? alias : castSigned(alias, 'wallet', 'address', '--account', alias))]));
 const signers = Object.fromEntries(['operator', 'deployer', 'keeper', 'voter']
   .map((role) => [role, { alias: options[role], address: identities[options[role]] }]));
 const { operator, deployer, keeper, voter } = signers;
@@ -225,14 +268,14 @@ async function send(id, summary, signer, target, data, plan = {}) {
   console.log('  Signer ' + signer.alias + ' (' + from + ')');
   console.log('  Destination ' + pot + ' | Value ' + BigInt(value) + ' wei xDAI'
     + ' | Estimated gas ' + estimated + ' | Gas limit ' + gas);
-  confirm('Broadcast this transaction?');
+  if (!options.yes) confirm('Broadcast this transaction?');
   assert.equal(await nonce(from, 'pending'), txNonce, 'Signer nonce changed while waiting for confirmation');
   if (fork) {
     entry.hash = await call('eth_sendTransaction', { ...request, gas: hex(gas), nonce: hex(txNonce) });
   } else {
     const args = ['send', '--async', '--rpc-url', endpoint, '--account', signer.alias, '--from', from,
       '--nonce', txNonce.toString(), '--value', value, '--gas-limit', String(gas)];
-    entry.hash = cast(...args, ...(to ? ['--data', entry.envelope.data, to] : ['--create', entry.envelope.data]));
+    entry.hash = castSigned(signer.alias, ...args, ...(to ? ['--data', entry.envelope.data, to] : ['--create', entry.envelope.data]));
   }
   assert(/^0x[0-9a-f]{64}$/i.test(entry.hash), 'Expected RPC transaction hash');
   save();

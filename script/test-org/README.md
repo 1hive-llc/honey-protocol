@@ -17,6 +17,12 @@ by Decision Voting from creation. The driver delegates all signing and password
 prompts to Foundry. Each transaction needs its own `y` confirmation after the
 driver shows the signer, destination, value, and gas estimate.
 
+Add `--yes` to enter each keystore password once at the start and broadcast each
+transaction after the driver prints it. The passwords stay in the driver's memory.
+For each signature the driver writes a password file in a private temporary
+directory and deletes it as soon as `cast` exits. Review pauses still wait for a
+`y`. A run started without `--yes` can resume with it.
+
 Use the same command and run directory after stopping. The driver reads its
 local journal and reconciles receipts before skipping completed transactions.
 While the driver is in use, keep the run directory and checkout in place, and
