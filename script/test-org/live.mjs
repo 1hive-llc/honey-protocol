@@ -12,16 +12,18 @@ const { values: options } = parseArgs({ options: {
   operator: { type: 'string' }, deployer: { type: 'string' }, keeper: { type: 'string' },
   voter: { type: 'string' }, 'run-dir': { type: 'string' }, 'rpc-url': { type: 'string' },
   'second-rpc': { type: 'string' }, 'review-rpc': { type: 'string' }, fork: { type: 'boolean' }, help: { type: 'boolean' },
-  yes: { type: 'boolean' }, 'run-reviews': { type: 'boolean' },
+  yes: { type: 'boolean' }, 'run-reviews': { type: 'boolean' }, 'skip-checks': { type: 'boolean' },
 } });
 if (options.help) {
   console.log('Usage: script/test-org/live.sh --operator ALIAS --keeper ALIAS [--deployer ALIAS] [--voter ALIAS]');
   console.log('  [--run-dir cache/disputes-local/NAME] [--rpc-url URL] [--second-rpc URL] [--review-rpc URL]');
-  console.log('  [--yes] [--run-reviews]');
+  console.log('  [--yes] [--run-reviews] [--skip-checks]');
   console.log('  By default the operator also votes, stakes, and deploys Disputes.');
   console.log('  --yes asks for each keystore password once at the start and broadcasts each');
   console.log('  transaction after printing it. Review pauses still wait for confirmation.');
   console.log('  --run-reviews runs the printed reviewer commands itself at each pause and stops if any fails.');
+  console.log('  --skip-checks (test orgs only) runs just the one verifier read that builds each vote, with no');
+  console.log('  second-RPC comparison, checker scripts, re-review before execution, or post-cutover check.');
   console.log('  --review-rpc sets the primary RPC for review reads (default: an archive endpoint separate');
   console.log('  from the broadcast RPC, so heavy reads do not hit its rate limit). It may change between resumes.');
   console.log('  For local Anvil only, add --fork and pass impersonated addresses in place of aliases.');
@@ -330,7 +332,7 @@ function reviewer(label, lines) {
   console.log('BEGIN REVIEW COMMANDS');
   for (const line of lines) console.log(line);
   console.log('END REVIEW COMMANDS');
-  if (!options['run-reviews']) {
+  if (!options['run-reviews'] && !options['skip-checks']) {
     confirm('Reviewer finished ' + label + '?');
     return;
   }
@@ -399,6 +401,18 @@ async function reviewVote(label, mode, phase, expectedScript) {
   const secondChecks = file(base + '-second-rpc-checker.log');
   const reviewLog = file(base + '-reviewer-builder.log');
   const bindingsOut = mode === 'pre-setup' ? file('proxy-bindings.json') : undefined;
+  if (options['skip-checks']) {
+    // Test-org shortcut: the vote builder still needs one verifier report, and the voted bytes are already pinned.
+    if (expectedScript) return expectedScript;
+    reviewer(label, ['set -e', ...exportsFor(paths), verifyCommand(reviewEndpoint, mode, at, verification, bindingsOut)]);
+    const report = JSON.parse(readFileSync(verification, 'utf8'));
+    assert.equal(report.passed, true, 'Verifier did not pass: ' + verification);
+    const env = { ...paths, CUTOVER_PHASE: phase, CUTOVER_VERIFICATION: verification };
+    const result = forge(builderScript, at, env, ['--sig', 'review()']);
+    writeFileSync(file(base + '-builder.log'), result + '\n');
+    console.log('Built calls for ' + label + '\n' + result.split('== Logs ==').at(-1).trim());
+    return parseBuiltScript(result).script;
+  }
   const commands = [
     'set -e',
     ...exportsFor(paths),
@@ -537,7 +551,7 @@ async function main() {
   const latestStake = journal.transactions['stake-auto-' + keeper.address].receipt;
   await waitFor('Keeper stake finality', async () => (await pinned()) >= Number(BigInt(latestStake.blockNumber)));
   await vote(3, 'switch-agreement', 'before-agreement-switch', 'Check Keeper readiness, open case intake, and switch new Agreement actions to Disputes');
-  if (!journal.review.postCutover) {
+  if (!journal.review.postCutover && !options['skip-checks']) {
     const at = await pinned();
     const verification = file('post-cutover-verification.json');
     const secondVerification = file('post-cutover-second-rpc-verification.json');

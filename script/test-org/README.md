@@ -27,6 +27,11 @@ Add `--run-reviews` to have the driver run the printed reviewer commands itself 
 each pause, then check their outputs as usual. It stops if any command fails. Leave it
 off when a separate reviewer runs the commands.
 
+For a throwaway test org, `--skip-checks` replaces each review pause with the one
+verifier read the vote builder needs. It skips the second-RPC comparison, the checker
+scripts, the re-check before execution and the post-cutover check, and needs no
+confirmation. Never use it for a production cutover.
+
 Review reads use `--review-rpc` (default `https://rpc.gnosis.gateway.fm`) and the
 second RPC, not the broadcast RPC, because the public broadcast endpoint rate-limits
 the verifier's bulk reads. Both review RPCs must serve historical state. The review
