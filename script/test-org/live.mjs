@@ -157,6 +157,14 @@ const scope = {
   chainAnchor: (await block('0x0')).hash,
 };
 const journal = existsSync(file('progress.json')) ? get('progress.json') : { scope, transactions: {}, review: {} };
+// A run may resume on a later commit that only changes the driver itself; contracts, scripts and config stay pinned.
+const driverOnly = new Set(['script/test-org/live.mjs', 'script/test-org/README.md']);
+if (journal.scope.revision && journal.scope.revision !== scope.revision
+  && spawnSync('git', ['merge-base', '--is-ancestor', journal.scope.revision, 'HEAD']).status === 0
+  && run('git', ['diff', '--name-only', journal.scope.revision, 'HEAD']).split('\n').every((path) => driverOnly.has(path))) {
+  console.log('Resuming a run started at ' + journal.scope.revision + ' with driver-only changes from ' + scope.revision);
+  scope.revision = journal.scope.revision;
+}
 assert.deepEqual(journal.scope, scope, 'Run directory belongs to another chain, checkout, or set of signers');
 const save = () => put('progress.json', journal);
 save();
