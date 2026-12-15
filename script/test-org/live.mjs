@@ -344,7 +344,7 @@ const paths = {
   DISPUTES_CONFIG: file('config.json'), DISPUTES_ADDRESSES: file('addresses.json'),
   CUTOVER_LEGACY_CONFIG: file('legacy.json'), CUTOVER_READINESS_CONFIG: file('policy.json'),
 };
-const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120', VERIFY_RPC_INTERVAL_MS: '1500' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
+const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120', VERIFY_RPC_INTERVAL_MS: '1000', VERIFY_RPC_BATCH_SIZE: '4' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
 const checkerScript = 'script/CheckDisputes.s.sol:CheckDisputes';
 const deployScript = 'script/DeployDisputes.s.sol:DeployDisputes';
 const builderScript = 'script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover';

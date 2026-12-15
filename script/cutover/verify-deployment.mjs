@@ -938,14 +938,15 @@ export async function verifyDeployment({
   };
 }
 
-export function rpcReader(url, interval = 350) {
+export function rpcReader(url, interval = 350, batchSize = 12) {
+  requireThat(Number.isInteger(batchSize) && batchSize > 0, 'RPC batch size must be a positive integer');
   let id = 0;
   let sent = false;
   const isLoopback = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+/.test(url);
   return async (requests) => {
     const result = [];
-    for (let i = 0; i < requests.length; i += 12) {
-      const calls = requests.slice(i, i + 12).map(([method, params]) => ({ id: ++id, method, params, jsonrpc: '2.0' }));
+    for (let i = 0; i < requests.length; i += batchSize) {
+      const calls = requests.slice(i, i + batchSize).map(([method, params]) => ({ id: ++id, method, params, jsonrpc: '2.0' }));
       if (sent && !isLoopback && interval > 0) await sleep(interval);
       sent = true;
       for (let retry = 0; ; ++retry) {
@@ -1012,7 +1013,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const addresses = JSON.parse(readFileSync(values.addresses, 'utf8'));
   const policy = readJsonWithBigInts(values.policy);
   const report = await verifyDeployment({
-    rpc: rpcReader(rpcUrl, process.env.VERIFY_RPC_INTERVAL_MS ? Number(process.env.VERIFY_RPC_INTERVAL_MS) : undefined),
+    // Some public endpoints reject batches with more than a few eth_call requests outright.
+    rpc: rpcReader(rpcUrl, process.env.VERIFY_RPC_INTERVAL_MS ? Number(process.env.VERIFY_RPC_INTERVAL_MS) : undefined,
+      process.env.VERIFY_RPC_BATCH_SIZE ? Number(process.env.VERIFY_RPC_BATCH_SIZE) : undefined),
     config,
     legacy,
     addresses,
