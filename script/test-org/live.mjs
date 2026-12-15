@@ -12,15 +12,16 @@ const { values: options } = parseArgs({ options: {
   operator: { type: 'string' }, deployer: { type: 'string' }, keeper: { type: 'string' },
   voter: { type: 'string' }, 'run-dir': { type: 'string' }, 'rpc-url': { type: 'string' },
   'second-rpc': { type: 'string' }, fork: { type: 'boolean' }, help: { type: 'boolean' },
-  yes: { type: 'boolean' },
+  yes: { type: 'boolean' }, 'run-reviews': { type: 'boolean' },
 } });
 if (options.help) {
   console.log('Usage: script/test-org/live.sh --operator ALIAS --keeper ALIAS [--deployer ALIAS] [--voter ALIAS]');
   console.log('  [--run-dir cache/disputes-local/NAME] [--rpc-url URL] [--second-rpc URL]');
-  console.log('  [--yes]');
+  console.log('  [--yes] [--run-reviews]');
   console.log('  By default the operator also votes, stakes, and deploys Disputes.');
   console.log('  --yes asks for each keystore password once at the start and broadcasts each');
   console.log('  transaction after printing it. Review pauses still wait for confirmation.');
+  console.log('  --run-reviews runs the printed reviewer commands itself at each pause and stops if any fails.');
   console.log('  For local Anvil only, add --fork and pass impersonated addresses in place of aliases.');
   process.exit(0);
 }
@@ -322,7 +323,14 @@ function reviewer(label, lines) {
   console.log('BEGIN REVIEW COMMANDS');
   for (const line of lines) console.log(line);
   console.log('END REVIEW COMMANDS');
-  confirm('Reviewer finished ' + label + '?');
+  if (!options['run-reviews']) {
+    confirm('Reviewer finished ' + label + '?');
+    return;
+  }
+  console.log('Running the reviewer commands for ' + label);
+  const result = spawnSync('bash', ['-c', lines.join('\n')], { stdio: ['ignore', 'inherit', 'inherit'] });
+  if (result.status !== 0) throw new Halt('Reviewer commands for ' + label + ' failed. Fix the cause, then resume with the same command.');
+  console.log('Reviewer commands for ' + label + ' passed');
 }
 
 const paths = {

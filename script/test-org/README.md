@@ -23,6 +23,10 @@ For each signature the driver writes a password file in a private temporary
 directory and deletes it as soon as `cast` exits. Review pauses still wait for a
 `y`. A run started without `--yes` can resume with it.
 
+Add `--run-reviews` to have the driver run the printed reviewer commands itself at
+each pause, then check their outputs as usual. It stops if any command fails. Leave it
+off when a separate reviewer runs the commands.
+
 Use the same command and run directory after stopping. The driver reads its
 local journal and reconciles receipts before skipping completed transactions.
 While the driver is in use, keep the run directory and checkout in place, and
