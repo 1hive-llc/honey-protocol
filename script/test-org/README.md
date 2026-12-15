@@ -27,6 +27,11 @@ Add `--run-reviews` to have the driver run the printed reviewer commands itself 
 each pause, then check their outputs as usual. It stops if any command fails. Leave it
 off when a separate reviewer runs the commands.
 
+Review reads use `--review-rpc` (default `https://rpc.gnosis.gateway.fm`) and the
+second RPC, not the broadcast RPC, because the public broadcast endpoint rate-limits
+the verifier's bulk reads. Both review RPCs must serve historical state. The review
+RPC is not part of the run's scope, so it can change when a run resumes.
+
 Use the same command and run directory after stopping. The driver reads its
 local journal and reconciles receipts before skipping completed transactions.
 While the driver is in use, keep the run directory and checkout in place, and

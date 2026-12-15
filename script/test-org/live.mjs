@@ -11,17 +11,19 @@ import { prepareDisputes } from './prepare-disputes.mjs';
 const { values: options } = parseArgs({ options: {
   operator: { type: 'string' }, deployer: { type: 'string' }, keeper: { type: 'string' },
   voter: { type: 'string' }, 'run-dir': { type: 'string' }, 'rpc-url': { type: 'string' },
-  'second-rpc': { type: 'string' }, fork: { type: 'boolean' }, help: { type: 'boolean' },
+  'second-rpc': { type: 'string' }, 'review-rpc': { type: 'string' }, fork: { type: 'boolean' }, help: { type: 'boolean' },
   yes: { type: 'boolean' }, 'run-reviews': { type: 'boolean' },
 } });
 if (options.help) {
   console.log('Usage: script/test-org/live.sh --operator ALIAS --keeper ALIAS [--deployer ALIAS] [--voter ALIAS]');
-  console.log('  [--run-dir cache/disputes-local/NAME] [--rpc-url URL] [--second-rpc URL]');
+  console.log('  [--run-dir cache/disputes-local/NAME] [--rpc-url URL] [--second-rpc URL] [--review-rpc URL]');
   console.log('  [--yes] [--run-reviews]');
   console.log('  By default the operator also votes, stakes, and deploys Disputes.');
   console.log('  --yes asks for each keystore password once at the start and broadcasts each');
   console.log('  transaction after printing it. Review pauses still wait for confirmation.');
   console.log('  --run-reviews runs the printed reviewer commands itself at each pause and stops if any fails.');
+  console.log('  --review-rpc sets the primary RPC for review reads (default: an archive endpoint separate');
+  console.log('  from the broadcast RPC, so heavy reads do not hit its rate limit). It may change between resumes.');
   console.log('  For local Anvil only, add --fork and pass impersonated addresses in place of aliases.');
   process.exit(0);
 }
@@ -30,7 +32,11 @@ const fork = options.fork ?? false;
 assert(fork || process.stdin.isTTY, 'Run the live driver in a terminal to confirm each broadcast');
 const endpoint = options['rpc-url'] ?? 'https://rpc.gnosischain.com';
 const second = options['second-rpc'] ?? (fork ? endpoint : 'https://gnosis.gateway.tenderly.co');
+// Review reads are independent of where transactions go, so they are not part of the run's scope.
+const reviewEndpoint = options['review-rpc'] ?? (fork ? endpoint : 'https://rpc.gnosis.gateway.fm');
 const loopback = /^http:\/\/127\.0\.0\.1:\d+$/;
+assert(fork ? loopback.test(reviewEndpoint) : reviewEndpoint !== second,
+  'The review RPC must differ from the second RPC so the two reads stay independent.');
 assert(fork ? loopback.test(endpoint) && loopback.test(second) : endpoint !== second,
   'Fork transactions require loopback RPCs. A live review requires two different RPCs.');
 const dir = resolve(options['run-dir'] ?? 'cache/disputes-local/test-org-live');
@@ -396,12 +402,12 @@ async function reviewVote(label, mode, phase, expectedScript) {
   const commands = [
     'set -e',
     ...exportsFor(paths),
-    verifyCommand(endpoint, mode, at, verification, bindingsOut),
+    verifyCommand(reviewEndpoint, mode, at, verification, bindingsOut),
     verifyCommand(second, mode, at, secondVerification),
     command('cmp', verification, secondVerification),
-    checkCommand(endpoint, mode, at, checks),
+    checkCommand(reviewEndpoint, mode, at, checks),
     checkCommand(second, mode, at, secondChecks),
-    ...(!expectedScript ? [reviewBuildCommand(endpoint, phase, verification, at, reviewLog)] : []),
+    ...(!expectedScript ? [reviewBuildCommand(reviewEndpoint, phase, verification, at, reviewLog)] : []),
   ];
   reviewer(label, commands);
   verified(verification, secondVerification, at);
@@ -540,10 +546,10 @@ async function main() {
     const commands = [
       'set -e',
       ...exportsFor(paths),
-      verifyCommand(endpoint, 'post-cutover', at, verification),
+      verifyCommand(reviewEndpoint, 'post-cutover', at, verification),
       verifyCommand(second, 'post-cutover', at, secondVerification),
       command('cmp', verification, secondVerification),
-      checkCommand(endpoint, 'post-cutover', at, log),
+      checkCommand(reviewEndpoint, 'post-cutover', at, log),
       checkCommand(second, 'post-cutover', at, secondLog),
     ];
     reviewer('post-cutover check', commands);
