@@ -158,8 +158,9 @@ const scope = {
   chainAnchor: (await block('0x0')).hash,
 };
 const journal = existsSync(file('progress.json')) ? get('progress.json') : { scope, transactions: {}, review: {} };
-// A run may resume on a later commit that only changes the driver itself; contracts, scripts and config stay pinned.
-const driverOnly = new Set(['script/test-org/live.mjs', 'script/test-org/README.md']);
+// A run may resume on a later commit that only changes the driver or the read-only verifier's RPC pacing;
+// contracts, deployment scripts and config stay pinned.
+const driverOnly = new Set(['script/test-org/live.mjs', 'script/test-org/README.md', 'script/cutover/verify-deployment.mjs']);
 if (journal.scope.revision && journal.scope.revision !== scope.revision
   && spawnSync('git', ['merge-base', '--is-ancestor', journal.scope.revision, 'HEAD']).status === 0
   && run('git', ['diff', '--name-only', journal.scope.revision, 'HEAD']).split('\n').every((path) => driverOnly.has(path))) {
@@ -337,7 +338,7 @@ const paths = {
   DISPUTES_CONFIG: file('config.json'), DISPUTES_ADDRESSES: file('addresses.json'),
   CUTOVER_LEGACY_CONFIG: file('legacy.json'), CUTOVER_READINESS_CONFIG: file('policy.json'),
 };
-const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
+const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120', VERIFY_RPC_INTERVAL_MS: '1500' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
 const checkerScript = 'script/CheckDisputes.s.sol:CheckDisputes';
 const deployScript = 'script/DeployDisputes.s.sol:DeployDisputes';
 const builderScript = 'script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover';

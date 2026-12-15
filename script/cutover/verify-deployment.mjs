@@ -958,8 +958,9 @@ export function rpcReader(url, interval = 350) {
         const rows = response.ok ? await response.json() : [];
         const rateLimited = response.status === 429
           || (Array.isArray(rows) && rows.some((r) => /rate limit|too many requests/i.test(r.error?.message ?? '')));
-        if (rateLimited && retry < 4) {
-          const seconds = Math.max(5 * (retry + 1), Number(response.headers.get('retry-after')) || 0);
+        // Public endpoints rate-limit by address over a rolling window, so back off for up to several minutes.
+        if (rateLimited && retry < 10) {
+          const seconds = Math.min(60, Math.max(5 * (retry + 1), Number(response.headers.get('retry-after')) || 0));
           await sleep(seconds * 1000);
           continue;
         }
@@ -1011,7 +1012,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const addresses = JSON.parse(readFileSync(values.addresses, 'utf8'));
   const policy = readJsonWithBigInts(values.policy);
   const report = await verifyDeployment({
-    rpc: rpcReader(rpcUrl),
+    rpc: rpcReader(rpcUrl, process.env.VERIFY_RPC_INTERVAL_MS ? Number(process.env.VERIFY_RPC_INTERVAL_MS) : undefined),
     config,
     legacy,
     addresses,
