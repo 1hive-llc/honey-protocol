@@ -12,7 +12,8 @@ export function prepareDisputes(org, rng, deployer, voter, keeper, directory) {
     org.kernel, org.token, org.vault, rng, deployer, voter, keeper].every(isAddress)
     || voter.toLowerCase() === keeper.toLowerCase()) throw Error('Expected deployed addresses and two distinct Keeper addresses');
   const config = parse('script/config/disputes.test-org.json');
-  Object.assign(config, { dao: org.decisionVoting, guardian: org.decisionVoting, honey: org.token, rng, deployer });
+  // The org's Agent owns Disputes from creation; Decision Voting governs the Agent (no setup votes).
+  Object.assign(config, { dao: org.vault, guardian: org.vault, honey: org.token, rng, deployer });
   config.agreement.app = org.agreement;
   config.agreement.previousArbitrator = org.incumbent;
   config.content.treasury = org.vault;

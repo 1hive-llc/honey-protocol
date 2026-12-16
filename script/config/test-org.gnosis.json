@@ -13,6 +13,8 @@
     "appId": "0x705b5084c67966bb8e4640b28bab7a1e51e03d209d84e3a04d2a4f7415f93b34",
     "base": "0x4fdC6f0684128f1234C4c053e7fe998324c1839A"
   },
+  "honey": "0x71850b7e9ee3f13ab46d67167341e4bdc905eef9",
+  "snapshotBlock": 49800000,
   "stakingFactory": "0x26a08ca181a371b61d6f238ed635fff91465e1a4",
   "tokenFactory": "0xf7d36d4d46CDA364eDc85E5561450183469484C5",
   "tokenManager": {

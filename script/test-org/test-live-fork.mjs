@@ -62,7 +62,7 @@ async function drive(stopAt) {
       else if (/^Reviewer finished .+ \[y\]$/.test(line)) child.stdin.write('y\n');
       else if (line === 'Broadcast this transaction? [y]') child.stdin.write(++prompts === stopAt ? 'n\n' : 'y\n');
       else if (line.startsWith('Waiting for ')) {
-        if (line.includes('to become executable')) await node.call('evm_increaseTime', 721);
+        if (line.includes('identity challenge window')) await node.call('evm_increaseTime', 301);
         else if (!line.includes('finality')) await node.call('evm_increaseTime', 125);
         await node.call('anvil_mine', '0x4');
       }
@@ -84,19 +84,20 @@ try {
   assert.equal(await drive(), 0);
   const finished = journal();
   const txCount = Object.values(finished.transactions).filter((entry) => entry.receipt).length;
-  assert.equal(txCount, 72);
-  assert.equal(new Set(Object.values(finished.transactions).map((entry) => entry.hash)).size, 72);
-  assert.equal(reviews, 7, 'Expected six pre-vote state checks and the final post-cutover check');
-  assert.equal(prompts, 73, 'Each sent transaction and the declined attempt must have a prompt');
+  assert.equal(txCount, 78);
+  assert.equal(new Set(Object.values(finished.transactions).map((entry) => entry.hash)).size, 78);
+  assert.equal(reviews, 1, 'Expected one reviewer pause for the pre-setup deployment check');
+  assert.equal(prompts, 79, 'Each sent transaction and the declined attempt must have a prompt');
   const preview = JSON.parse(readFileSync(resolve(dir, 'preview.json'), 'utf8'));
   assert.equal(preview.agreementSetting, 2);
   assert.equal(String(preview.rehearsal.agreementRuling), '3');
   assert.equal(String(preview.automationRehearsal.ruling), '1');
   assert.equal(preview.forkOnly, true);
+  assert.match(readFileSync(resolve(dir, 'decisions-check.md'), 'utf8'), /All 24 documented decision checks passed\./);
   const gasTotal = Object.values(finished.transactions).reduce((sum, entry) => sum + BigInt(entry.receipt.gasUsed), 0n);
   const counts = { prompts, reviews, transactions: txCount, gasTotal: String(gasTotal) };
   writeFileSync(resolve(output, 'result.json'), JSON.stringify({ dir, block, ...counts, preview }, null, 2) + '\n');
-  console.log('PASS 72 loopback transactions, 73 confirmation prompts, 7 reviewer pauses, Human + Automation rulings, resume and Preview handoff');
+  console.log('PASS 78 loopback transactions, 79 confirmation prompts, 1 reviewer pause, 24 documented decision checks, Human + Automation rulings, resume and Preview handoff');
 } finally {
   anvilProc.kill();
   log.end();

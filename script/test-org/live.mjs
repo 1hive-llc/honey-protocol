@@ -18,12 +18,13 @@ if (options.help) {
   console.log('Usage: script/test-org/live.sh --operator ALIAS --keeper ALIAS [--deployer ALIAS] [--voter ALIAS]');
   console.log('  [--run-dir cache/disputes-local/NAME] [--rpc-url URL] [--second-rpc URL] [--review-rpc URL]');
   console.log('  [--yes] [--run-reviews] [--skip-checks]');
-  console.log('  By default the operator also votes, stakes, and deploys Disputes.');
+  console.log('  By default the operator also opens Decisions, is the first Keeper, and deploys Disputes.');
+  console.log('  Setup needs no votes: the operator runs each configuration step through the DAO Agent,');
+  console.log('  each Keeper enrolls its own identity, and the operator then hands its roles to Decision Voting.');
   console.log('  --yes asks for each keystore password once at the start and broadcasts each');
   console.log('  transaction after printing it. Review pauses still wait for confirmation.');
-  console.log('  --run-reviews runs the printed reviewer commands itself at each pause and stops if any fails.');
-  console.log('  --skip-checks (test orgs only) runs just the one verifier read that builds each vote, with no');
-  console.log('  second-RPC comparison, checker scripts, re-review before execution, or post-cutover check.');
+  console.log('  --run-reviews runs the printed deployment verifier commands itself and stops if any fails.');
+  console.log('  --skip-checks skips the two-RPC deployment verification. The documented-decision check always runs.');
   console.log('  --review-rpc sets the primary RPC for review reads (default: an archive endpoint separate');
   console.log('  from the broadcast RPC, so heavy reads do not hit its rate limit). It may change between resumes.');
   console.log('  For local Anvil only, add --fork and pass impersonated addresses in place of aliases.');
@@ -168,7 +169,8 @@ const scope = {
 const journal = existsSync(file('progress.json')) ? get('progress.json') : { scope, transactions: {}, review: {} };
 // A run may resume on a later commit that only changes the driver or the read-only verifier's RPC pacing;
 // contracts, deployment scripts and config stay pinned.
-const driverOnly = new Set(['script/test-org/live.mjs', 'script/test-org/README.md', 'script/cutover/verify-deployment.mjs']);
+const driverOnly = new Set(['script/test-org/live.mjs', 'script/test-org/README.md', 'script/cutover/verify-deployment.mjs',
+  'script/test-org/check-decisions.mjs']);
 if (journal.scope.revision && journal.scope.revision !== scope.revision
   && spawnSync('git', ['merge-base', '--is-ancestor', journal.scope.revision, 'HEAD']).status === 0
   && run('git', ['diff', '--name-only', journal.scope.revision, 'HEAD']).split('\n').every((path) => driverOnly.has(path))) {
@@ -347,9 +349,8 @@ const paths = {
   CUTOVER_LEGACY_CONFIG: file('legacy.json'), CUTOVER_READINESS_CONFIG: file('policy.json'),
 };
 const exportsFor = (vars) => Object.entries({ ...vars, ETH_RPC_TIMEOUT: '120', VERIFY_RPC_INTERVAL_MS: '1000', VERIFY_RPC_BATCH_SIZE: '4' }).map(([key, value]) => 'export ' + key + '=' + sh(value));
-const checkerScript = 'script/CheckDisputes.s.sol:CheckDisputes';
+const configureScript = 'script/test-org/ConfigureTestOrg.s.sol:ConfigureTestOrg';
 const deployScript = 'script/DeployDisputes.s.sol:DeployDisputes';
-const builderScript = 'script/cutover/BuildDisputesCutover.s.sol:BuildDisputesCutover';
 const verifyCommand = (rpcUrl, mode, at, out, bindingsOut) => command(
   'node', 'script/cutover/verify-deployment.mjs',
   '--config', paths.DISPUTES_CONFIG,
@@ -364,18 +365,6 @@ const verifyCommand = (rpcUrl, mode, at, out, bindingsOut) => command(
   '--rpc-url', rpcUrl,
   ...(bindingsOut ? ['--proxy-bindings', bindingsOut] : []),
 ) + ' > ' + sh(out);
-const checkCommand = (rpcUrl, mode, at, log) => command('env', 'DISPUTES_CHECK_MODE=' + mode, 'forge', 'script',
-  checkerScript, '--rpc-url', rpcUrl, '--fork-block-number', at, '--no-storage-caching', '-vv') + ' > ' + sh(log);
-const reviewBuildCommand = (rpcUrl, phase, verification, at, log) => command(
-  'env', 'CUTOVER_PHASE=' + phase, 'CUTOVER_VERIFICATION=' + verification,
-  'forge', 'script', builderScript, '--sig', 'review()',
-  '--rpc-url', rpcUrl, '--fork-block-number', at, '--no-storage-caching', '-vv',
-) + ' > ' + sh(log);
-function checked(log) {
-  const output = readFileSync(log, 'utf8');
-  assert(output.includes('Script ran successfully.') && output.includes('| Check | Result |') && !output.includes('| FAIL |'),
-    'Reviewer checker did not pass: ' + log);
-}
 function verified(primary, secondary, at) {
   const firstText = readFileSync(primary, 'utf8');
   const secondText = readFileSync(secondary, 'utf8');
@@ -392,58 +381,6 @@ function parseBuiltScript(output) {
   return { script: match[1], hash: match[2].toLowerCase() };
 }
 
-async function reviewVote(label, mode, phase, expectedScript) {
-  const at = await pinned();
-  const base = label + '-' + at;
-  const verification = file(base + '-verification.json');
-  const secondVerification = file(base + '-second-rpc-verification.json');
-  const checks = file(base + '-checker.log');
-  const secondChecks = file(base + '-second-rpc-checker.log');
-  const reviewLog = file(base + '-reviewer-builder.log');
-  const bindingsOut = mode === 'pre-setup' ? file('proxy-bindings.json') : undefined;
-  if (options['skip-checks']) {
-    // Test-org shortcut: the vote builder still needs one verifier report, and the voted bytes are already pinned.
-    if (expectedScript) return expectedScript;
-    reviewer(label, ['set -e', ...exportsFor(paths), verifyCommand(reviewEndpoint, mode, at, verification, bindingsOut)]);
-    const report = JSON.parse(readFileSync(verification, 'utf8'));
-    assert.equal(report.passed, true, 'Verifier did not pass: ' + verification);
-    const env = { ...paths, CUTOVER_PHASE: phase, CUTOVER_VERIFICATION: verification };
-    const result = forge(builderScript, at, env, ['--sig', 'review()']);
-    writeFileSync(file(base + '-builder.log'), result + '\n');
-    console.log('Built calls for ' + label + '\n' + result.split('== Logs ==').at(-1).trim());
-    return parseBuiltScript(result).script;
-  }
-  const commands = [
-    'set -e',
-    ...exportsFor(paths),
-    verifyCommand(reviewEndpoint, mode, at, verification, bindingsOut),
-    verifyCommand(second, mode, at, secondVerification),
-    command('cmp', verification, secondVerification),
-    checkCommand(reviewEndpoint, mode, at, checks),
-    checkCommand(second, mode, at, secondChecks),
-    ...(!expectedScript ? [reviewBuildCommand(reviewEndpoint, phase, verification, at, reviewLog)] : []),
-  ];
-  reviewer(label, commands);
-  verified(verification, secondVerification, at);
-  checked(checks);
-  checked(secondChecks);
-  const expectedHash = expectedScript
-    ? cast('keccak', expectedScript).toLowerCase()
-    : parseBuiltScript(readFileSync(reviewLog, 'utf8')).hash;
-  const env = {
-    ...paths,
-    CUTOVER_PHASE: phase,
-    CUTOVER_VERIFICATION: verification,
-    CUTOVER_EXPECTED_SCRIPT_HASH: expectedHash,
-  };
-  const result = forge(builderScript, at, env);
-  writeFileSync(file(base + '-builder.log'), result + '\n');
-  const built = parseBuiltScript(result);
-  assert.equal(built.hash, expectedHash, 'Built EVMScript hash differs from expected hash');
-  console.log('Reviewed calls for ' + label + '\n' + result.split('== Logs ==').at(-1).trim());
-  return built.script;
-}
-
 const withLog = (receipt, target, event) => {
   const topic = cast('keccak', event).toLowerCase();
   const match = receipt.logs.find((log) => log.address.toLowerCase() === target.toLowerCase() && log.topics[0] === topic);
@@ -456,7 +393,7 @@ async function main() {
   if (!existsSync(orgPlan)) {
     const env = {
       TEST_ORG_CONFIG: 'script/config/test-org.gnosis.json', TEST_ORG_OPERATOR: operator.address,
-      TEST_ORG_VOTER: voter.address, FOUNDRY_BROADCAST: file('operator'),
+      TEST_ORG_VOTER: voter.address, TEST_ORG_KEEPER: keeper.address, FOUNDRY_BROADCAST: file('operator'),
     };
     forge('script/test-org/DeployTestOrg.s.sol:DeployTestOrg', await latest(), env, ['--sender', operator.address]);
   }
@@ -467,15 +404,20 @@ async function main() {
   const values = await read(orgReceipt.contractAddress, 'deployed()', [], names.map(() => 'address').join(','));
   const org = Object.fromEntries(names.map((name, i) => [name, address(values[i])]));
   put('org.json', org);
-  const { decisionVoting: decision, agreement, staking, token } = org;
+  const { decisionVoting: decision, agreement, staking, token, vault: agent } = org;
   const role = cast('keccak', 'CHANGE_AGREEMENT_ROLE');
-  assert.equal(address(await first(org.acl, 'getPermissionManager(address,bytes32)', [agreement, role], 'address')), decision);
-  assert.equal(await first(org.kernel, 'hasPermission(address,address,bytes32,bytes)', [decision, agreement, role, '0x'], 'bool'), true);
+  const runScript = cast('keccak', 'RUN_SCRIPT_ROLE');
+  const allowed = (who, where, name) => first(org.kernel, 'hasPermission(address,address,bytes32,bytes)', [who, where, name, '0x'], 'bool');
+  const managerOf = async (where, name) => address(await first(org.acl, 'getPermissionManager(address,bytes32)', [where, name], 'address'));
+  assert.equal(await allowed(decision, agreement, role), true);
+  assert.equal(await allowed(decision, agent, runScript), true);
+  assert.equal(address(await first(token, 'parentToken()', [], 'address')), address(readJson('script/config/test-org.gnosis.json').honey),
+    'D1: test HNY must be a clone of HNY');
 
   run('forge', ['build', 'vendor/kleros-v2/contracts/src/rng/BlockhashRNG.sol']);
   const rngCode = readJson('out/BlockhashRNG.sol/BlockHashRNG.json').bytecode.object;
-  const rngArgs = cast('abi-encode', 'constructor(address,address,uint256)', decision, zero, '30');
-  const rngReceipt = await send('randomness', 'Deploy the DAO-owned randomness provider', operator, null, rngCode + rngArgs.slice(2));
+  const rngArgs = cast('abi-encode', 'constructor(address,address,uint256)', agent, zero, '30');
+  const rngReceipt = await send('randomness', 'Deploy the randomness provider owned by the DAO Agent', operator, null, rngCode + rngArgs.slice(2));
   const rng = address(rngReceipt.contractAddress);
   const { config, legacy, policy } = prepareDisputes(org, rng, deployer.address, voter.address, keeper.address, dir);
   if (journal.preDeployBlock === undefined) {
@@ -508,39 +450,54 @@ async function main() {
   put('deployment-broadcast.json', { transactions: receipts.map((r) => ({ hash: r.transactionHash })), receipts });
   await waitFor('Disputes deployment finality', async () => (await pinned()) >= Number(BigInt(receipts.at(-1).blockNumber)));
 
-  await transact('collateral-approve', 'Approve the org’s collateral staking deposit', voter, token, 'approve(address,uint256)', staking, ether(4));
-  await transact('collateral-stake', 'Deposit 4 TESTHNY for Agreement action collateral', voter, staking, 'stake(uint256,bytes)', ether(4), '0x');
-  await transact('collateral-manager', 'Authorize Agreement to lock action collateral', voter, staking, 'allowManager(address,uint256,bytes)', agreement, ether(4), '0x');
-  await transact('sign-old', 'Sign Agreement setting 1', voter, agreement, 'sign(uint256)', 1);
-
-  const voteEvent = 'StartVote(uint256,address,bytes,bytes)';
-  const voteId = (receipt) => String(BigInt(withLog(receipt, decision, voteEvent).topics[1]));
-  async function vote(n, phase, mode, description) {
-    const label = 'vote-' + n;
-    const current = journal.transactions[label + '-submit'];
-    if (!current?.receipt && !(current && await settle(current))) {
-      const script = await reviewVote(label + '-submission', mode, phase);
-      if (current) assert.equal(script, journal[label], 'Reviewed payload differs from the planned transaction');
-      journal[label] = script;
-    }
-    const script = journal[label];
-    const submission = await transact(label + '-submit', 'Submit vote ' + n + ' — ' + description,
-      voter, decision, 'newVote(bytes,bytes)', script, bytes(description));
-    const id = voteId(submission);
-    await transact(label + '-support', 'Vote yes on Decision Voting proposal ' + id, voter, decision, 'vote(uint256,bool)', id, true);
-    const pending = journal.transactions[label + '-execute'];
-    if (!pending?.receipt && !(pending && await settle(pending))) {
-      await waitFor('Decision Voting proposal ' + id + ' to become executable',
-        () => first(decision, 'canExecute(uint256)', [id], 'bool'));
-      assert.equal(await reviewVote(label + '-execution', mode, phase, script), script, 'Reviewed payload differs from the voted bytes');
-    }
-    const execution = await transact(label + '-execute', 'Execute vote ' + n + ' — ' + description,
-      voter, decision, 'executeVote(uint256,bytes)', id, script);
-    await waitFor('vote ' + n + ' finality', async () => (await pinned()) >= Number(BigInt(execution.blockNumber)));
+  if (!options['skip-checks'] && !journal.review.deployment) {
+    const at = await pinned();
+    const verification = file('deployment-verification.json');
+    const secondVerification = file('deployment-second-rpc-verification.json');
+    reviewer('the Disputes deployment', ['set -e', ...exportsFor(paths),
+      verifyCommand(reviewEndpoint, 'pre-setup', at, verification, file('proxy-bindings.json')),
+      verifyCommand(second, 'pre-setup', at, secondVerification),
+      command('cmp', verification, secondVerification)]);
+    verified(verification, secondVerification, at);
+    journal.review.deployment = true;
+    save();
   }
-  await vote(1, 'setup', 'pre-setup', 'Configure Disputes, authorize randomness, and enroll both Keepers while staking stays paused and intake stays closed');
-  await vote(2, 'enable-staking', 'pre-cutover', 'Enable Disputes staking');
-  await transact('keeper-funds', 'Send 3 TESTHNY to the second Keeper', voter, token, 'transfer(address,uint256)', keeper.address, ether(3));
+
+  // No setup votes (D9): the operator runs each configuration step through the DAO's Agent,
+  // then hands its temporary roles to Decision Voting.
+  async function forward(id, step, description) {
+    if (!journal[id]) {
+      const result = forge(configureScript, await latest(), { ...paths, TEST_ORG_STEP: step }, ['--sig', 'configure()']);
+      writeFileSync(file(id + '-builder.log'), result + '\n');
+      journal[id] = parseBuiltScript(result).script;
+      save();
+      console.log('Agent calls for ' + description + '\n' + result.split('== Logs ==').at(-1).trim());
+    }
+    return transact(id, description + ' through the DAO Agent', operator, agent, 'forward(bytes)', journal[id]);
+  }
+  await forward('agent-setup', 'setup', 'Configure Disputes, open self-serve Keeper identity and enable staking');
+
+  // D2: each Keeper enrolls itself — bond, apply, wait out the challenge window, finalize.
+  const registry = stack.optimisticIdentityRegistry;
+  const bond = String(config.identity.applicationBond);
+  const bondContext = cast('keccak', 'honey-v2.stake-context.identity-bond');
+  for (const who of [voter, keeper]) {
+    await transact('bond-approve-' + who.address, 'Approve the identity application bond', who, token, 'approve(address,uint256)', stack.stakeRegistry, bond);
+    await transact('bond-deposit-' + who.address, 'Deposit the identity application bond', who, stack.stakeRegistry, 'deposit(uint256)', bond);
+    await transact('bond-allow-' + who.address, 'Let the identity registry hold the bond', who, stack.stakeRegistry,
+      'approveManager(bytes32,address,uint256)', bondContext, registry, bond);
+    await transact('apply-' + who.address, 'Apply for Keeper identity', who, registry, 'applyForVerification(bytes32)',
+      cast('keccak', 'Rehearsal Keeper ' + who.address));
+  }
+  for (const who of [voter, keeper]) {
+    const id = String(await first(registry, 'latestApplicationOf(address)', [who.address]));
+    const deadline = Number((await read(registry, 'applications(uint256)', [id],
+      'address,address,bytes32,uint64,uint64,uint8,address,address,uint64,bytes32,bytes32,uint256'))[4]);
+    if (!journal.transactions['finalize-' + who.address]?.receipt) await waitTime('the identity challenge window', deadline);
+    await transact('finalize-' + who.address, 'Finalize Keeper identity', who, registry, 'finalizeApplication(uint256)', id);
+    assert.equal(await first(registry, 'isVerified(address)', [who.address], 'bool'), true);
+  }
+
   const stake = '100000000000000000';
   const totalKeeperStake = '200000000000000000';
   for (const who of [voter, keeper]) {
@@ -548,42 +505,41 @@ async function main() {
     await transact('stake-' + who.address, 'Stake 0.1 TESTHNY under policy 1 (Human)', who, stack.core, 'setStake(uint96,uint256)', 1, stake);
     await transact('stake-auto-' + who.address, 'Stake 0.1 TESTHNY under policy 2 (Automation)', who, stack.core, 'setStake(uint96,uint256)', 2, stake);
   }
-  const latestStake = journal.transactions['stake-auto-' + keeper.address].receipt;
-  await waitFor('Keeper stake finality', async () => (await pinned()) >= Number(BigInt(latestStake.blockNumber)));
-  await vote(3, 'switch-agreement', 'before-agreement-switch', 'Check Keeper readiness, open case intake, and switch new Agreement actions to Disputes');
-  if (!journal.review.postCutover && !options['skip-checks']) {
-    const at = await pinned();
-    const verification = file('post-cutover-verification.json');
-    const secondVerification = file('post-cutover-second-rpc-verification.json');
-    const log = file('post-cutover-checker.log');
-    const secondLog = file('post-cutover-second-rpc-checker.log');
-    const commands = [
-      'set -e',
-      ...exportsFor(paths),
-      verifyCommand(reviewEndpoint, 'post-cutover', at, verification),
-      verifyCommand(second, 'post-cutover', at, secondVerification),
-      command('cmp', verification, secondVerification),
-      checkCommand(reviewEndpoint, 'post-cutover', at, log),
-      checkCommand(second, 'post-cutover', at, secondLog),
-    ];
-    reviewer('post-cutover check', commands);
-    verified(verification, secondVerification, at);
-    checked(log);
-    checked(secondLog);
-    journal.review.postCutover = true;
-    save();
-  }
+  await forward('agent-switch', 'switch', 'Check Keeper readiness, open case intake and switch new Agreement actions to Disputes');
   assert.equal(String(await first(agreement, 'getCurrentSettingId()')), '2');
 
-  await transact('sign-new', 'Re-sign Agreement setting 2', voter, agreement, 'sign(uint256)', 2);
+  // Handover: the operator drops its temporary roles; Decision Voting manages them from here on.
+  if (await allowed(operator.address, agent, runScript))
+    await transact('handover-script', 'Revoke the operator’s Agent script right', operator, org.acl, 'revokePermission(address,address,bytes32)', operator.address, agent, runScript);
+  if (await managerOf(agent, runScript) !== decision)
+    await transact('handover-script-manager', 'Hand the Agent script role to Decision Voting', operator, org.acl, 'setPermissionManager(address,address,bytes32)', decision, agent, runScript);
+  if (await allowed(agent, agreement, role))
+    await transact('handover-agreement', 'Revoke the Agent’s Agreement switch right', operator, org.acl, 'revokePermission(address,address,bytes32)', agent, agreement, role);
+  if (await managerOf(agreement, role) !== decision)
+    await transact('handover-agreement-manager', 'Hand the Agreement switch role to Decision Voting', operator, org.acl, 'setPermissionManager(address,address,bytes32)', decision, agreement, role);
+
+  const decisionsLog = file('decisions-check.md');
+  const checkRpc = fork ? endpoint : reviewEndpoint;
+  const handedOver = await latest();
+  await waitFor('the check RPC to reach block ' + handedOver, async () => Number(cast('block-number', '--rpc-url', checkRpc)) >= handedOver);
+  const decisions = spawnSync('node', ['script/test-org/check-decisions.mjs', '--run-dir', dir, '--rpc-url', checkRpc,
+    '--operator', operator.address, '--voter', voter.address], { encoding: 'utf8' });
+  writeFileSync(decisionsLog, decisions.stdout + decisions.stderr);
+  console.log(decisions.stdout + decisions.stderr);
+  if (decisions.status !== 0) throw new Halt('The deployed org breaks a documented decision. See ' + decisionsLog);
+
+  // Human rehearsal: a Conviction signaling proposal, challenged and disputed. No Decision vote.
+  await transact('collateral-approve', 'Approve the proposal collateral deposit', voter, token, 'approve(address,uint256)', staking, ether(2));
+  await transact('collateral-stake', 'Deposit 2 TESTHNY for proposal collateral', voter, staking, 'stake(uint256,bytes)', ether(2), '0x');
+  await transact('collateral-manager', 'Authorize Agreement to lock proposal collateral', voter, staking, 'allowManager(address,uint256,bytes)', agreement, ether(2), '0x');
+  await transact('sign-new', 'Sign Agreement setting 2', voter, agreement, 'sign(uint256)', 2);
   for (const who of [voter, keeper]) {
     await transact('approve-agreement-' + who.address, 'Approve TESTHNY for Agreement collateral and fees', who, token, 'approve(address,uint256)', agreement, ether(2));
   }
-  const testVote = await transact('demo-vote', 'Submit a no-op decision for the challenge rehearsal', voter,
-    decision, 'newVote(bytes,bytes)', '0x00000001', bytes('Agreement challenge rehearsal'));
-  const details = await read(decision, 'getVote(uint256)', [voteId(testVote)], 'uint256,uint256,uint256,uint64,uint64,uint8,uint256,uint256,uint64,uint64,uint64,uint8,bytes32');
-  const action = String(details[7]);
-  await transact('challenge', 'Challenge the no-op decision through Agreement', keeper,
+  const proposal = await transact('demo-proposal', 'Create a signaling proposal for the challenge rehearsal', voter,
+    org.convictionVoting, 'addSignalingProposal(string,bytes)', 'Agreement challenge rehearsal', bytes('Rehearsal'));
+  const action = String(BigInt(withLog(proposal, agreement, 'ActionSubmitted(uint256,address)').topics[1]));
+  await transact('challenge', 'Challenge the signaling proposal through Agreement', keeper,
     agreement, 'challengeAction(uint256,uint256,bool,bytes)', action, 0, true, bytes('Rehearsal challenge'));
   const dispute = await transact('open-dispute', 'Open the Agreement Dispute', voter, agreement, 'disputeAction(uint256,bool)', action, true);
   const created = withLog(dispute, stack.agreementAdapter, 'DisputeCreated(uint256,uint256,bytes)');

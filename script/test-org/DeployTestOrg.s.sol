@@ -127,6 +127,8 @@ contract TestOrgBootstrap {
         App convictionVoting;
         address daoFactory;
         App decisionVoting;
+        address honey;
+        uint256 snapshotBlock;
         address stakingFactory;
         address tokenFactory;
         App tokenManager;
@@ -146,7 +148,10 @@ contract TestOrgBootstrap {
         address vault;
     }
 
-    uint256 private constant INITIAL_SUPPLY = 100 ether;
+    /// @dev Test HNY for the two rehearsal accounts' collateral, bonds and Keeper stake.
+    uint256 private constant REHEARSAL_SUPPLY = 5 ether;
+    /// @dev Common pool funding, matching the earlier pilot (D6).
+    uint256 private constant COMMON_POOL = 10_000 ether;
     uint256 private constant COLLATERAL = 1 ether;
     uint64 private constant COLLATERAL_WINDOW = 10 minutes;
     string private constant COVENANT_TITLE = "Test Disputes covenant";
@@ -160,22 +165,34 @@ contract TestOrgBootstrap {
     bytes32 private constant CHALLENGE = keccak256("CHALLENGE_ROLE");
     bytes32 private constant MINT = keccak256("MINT_ROLE");
     bytes32 private constant SET_HOOK = keccak256("SET_HOOK_ROLE");
+    bytes32 private constant CREATE_PROPOSALS = keccak256("CREATE_PROPOSALS_ROLE");
+    bytes32 private constant CREATE_VOTES = keccak256("CREATE_VOTES_ROLE");
+    bytes32 private constant RUN_SCRIPT = keccak256("RUN_SCRIPT_ROLE");
+    bytes32 private constant EXECUTE = keccak256("EXECUTE_ROLE");
     address private constant ANY_ENTITY = address(type(uint160).max);
 
     Addresses private org;
 
     error InvalidTestOrg();
 
-    constructor(Config memory c, address voter) {
-        if (block.chainid != c.chainId || voter == address(0) || voter == ANY_ENTITY) revert InvalidTestOrg();
+    /// @param operator Configures Disputes through the Agent until it hands its temporary roles to Decision Voting.
+    /// @param voter Opens Decisions (the admin grant from the earlier pilot) and is the first rehearsal Keeper.
+    /// @param keeper The second rehearsal Keeper.
+    constructor(Config memory c, address operator, address voter, address keeper) {
+        if (
+            block.chainid != c.chainId || operator == address(0) || operator == ANY_ENTITY || voter == address(0)
+                || voter == ANY_ENTITY || keeper == address(0) || keeper == ANY_ENTITY || voter == keeper
+                || c.honey.code.length == 0 || c.snapshotBlock == 0 || c.snapshotBlock >= block.number
+        ) revert InvalidTestOrg();
         ITestOrgKernel kernel = ITestOrgKernel(ITestOrgFactory(c.daoFactory).newDAO(address(this)));
         ITestOrgACL acl = ITestOrgACL(kernel.acl());
         org.kernel = address(kernel);
         org.acl = address(acl);
         acl.createPermission(address(this), address(kernel), APP_MANAGER, address(this));
 
+        // D1: a MiniMe clone of HNY at a snapshot block, so holders use their own balances.
         org.token = ITestOrgTokenFactory(c.tokenFactory)
-            .createCloneToken(address(0), 0, "Disputes Rehearsal Honey", 18, "TESTHNY", true);
+            .createCloneToken(c.honey, c.snapshotBlock, "Disputes Rehearsal Honey", 18, "TESTHNY", true);
         org.tokenManager = _install(kernel, c.tokenManager);
         ITestOrgToken(org.token).changeController(org.tokenManager);
         ITestOrgTokenManager(org.tokenManager).initialize(org.token, true, 0);
@@ -193,11 +210,16 @@ contract TestOrgBootstrap {
         org.incumbent = address(new TestOrgIncumbent(org.token));
         ITestOrgAgreement(org.agreement)
             .initialize(org.incumbent, false, COVENANT_TITLE, COVENANT_CONTENT, c.stakingFactory);
-        _wire(acl, voter, c.stakingFactory);
+        _wire(acl, operator, voter, keeper, c.stakingFactory);
         if (
-            ITestOrgToken(org.token).balanceOf(voter) != INITIAL_SUPPLY
+            ITestOrgToken(org.token).balanceOf(org.vault) < COMMON_POOL
                 || !kernel.hasPermission(org.decisionVoting, org.agreement, CHANGE_AGREEMENT, "")
-                || acl.getPermissionManager(org.agreement, CHANGE_AGREEMENT) != org.decisionVoting
+                || !kernel.hasPermission(org.vault, org.agreement, CHANGE_AGREEMENT, "")
+                || acl.getPermissionManager(org.agreement, CHANGE_AGREEMENT) != operator
+                || !kernel.hasPermission(operator, org.vault, RUN_SCRIPT, "")
+                || !kernel.hasPermission(org.decisionVoting, org.vault, RUN_SCRIPT, "")
+                || acl.getPermissionManager(org.vault, RUN_SCRIPT) != operator
+                || !kernel.hasPermission(address(uint160(0xdead)), org.convictionVoting, CREATE_PROPOSALS, "")
                 || kernel.hasPermission(address(this), address(kernel), APP_MANAGER, "")
                 || kernel.hasPermission(address(this), address(acl), CREATE_PERMISSIONS, "")
         ) revert InvalidTestOrg();
@@ -211,18 +233,31 @@ contract TestOrgBootstrap {
         return kernel.newAppInstance(app.appId, app.base, "", true);
     }
 
-    function _wire(ITestOrgACL acl, address voter, address stakingFactory) private {
+    function _wire(ITestOrgACL acl, address operator, address voter, address keeper, address stakingFactory)
+        private
+    {
         address decision = org.decisionVoting;
         address conviction = org.convictionVoting;
         address agreement = org.agreement;
-        acl.createPermission(decision, agreement, CHANGE_AGREEMENT, decision);
+        // The Agent switches the Agreement once Disputes is ready; the operator revokes that and hands the
+        // role manager to Decision Voting afterwards. No setup votes (D9).
+        acl.createPermission(decision, agreement, CHANGE_AGREEMENT, address(this));
+        acl.grantPermission(org.vault, agreement, CHANGE_AGREEMENT);
+        acl.setPermissionManager(operator, agreement, CHANGE_AGREEMENT);
+        // The Agent owns Disputes. Decision Voting keeps script and execute rights on it; the operator's
+        // script right is temporary and revoked at handover.
+        acl.createPermission(decision, org.vault, RUN_SCRIPT, address(this));
+        acl.grantPermission(operator, org.vault, RUN_SCRIPT);
+        acl.setPermissionManager(operator, org.vault, RUN_SCRIPT);
+        acl.createPermission(decision, org.vault, EXECUTE, decision);
         acl.createPermission(address(this), agreement, MANAGE_DISPUTABLE, address(this));
         acl.createPermission(agreement, decision, SET_AGREEMENT, decision);
         acl.createPermission(agreement, conviction, SET_AGREEMENT, decision);
         acl.createPermission(ANY_ENTITY, decision, CHALLENGE, decision);
         acl.createPermission(ANY_ENTITY, conviction, CHALLENGE, decision);
-        acl.createPermission(voter, decision, keccak256("CREATE_VOTES_ROLE"), decision);
-        acl.createPermission(voter, conviction, keccak256("CREATE_PROPOSALS_ROLE"), decision);
+        acl.createPermission(voter, decision, CREATE_VOTES, decision);
+        // D3: anyone may create Conviction proposals.
+        acl.createPermission(ANY_ENTITY, conviction, CREATE_PROPOSALS, decision);
         acl.createPermission(conviction, org.vault, keccak256("TRANSFER_ROLE"), address(this));
         acl.grantPermission(decision, org.vault, keccak256("TRANSFER_ROLE"));
         acl.setPermissionManager(decision, org.vault, keccak256("TRANSFER_ROLE"));
@@ -238,7 +273,9 @@ contract TestOrgBootstrap {
         acl.createPermission(address(this), org.tokenManager, MINT, address(this));
         acl.createPermission(address(this), org.tokenManager, SET_HOOK, address(this));
         ITestOrgTokenManager(org.tokenManager).registerHook(conviction);
-        ITestOrgTokenManager(org.tokenManager).mint(voter, INITIAL_SUPPLY);
+        ITestOrgTokenManager(org.tokenManager).mint(org.vault, COMMON_POOL);
+        ITestOrgTokenManager(org.tokenManager).mint(voter, REHEARSAL_SUPPLY);
+        ITestOrgTokenManager(org.tokenManager).mint(keeper, REHEARSAL_SUPPLY);
         ITestOrgAgreement(agreement).activate(decision, org.token, COLLATERAL_WINDOW, COLLATERAL, COLLATERAL);
         ITestOrgAgreement(agreement).activate(conviction, org.token, COLLATERAL_WINDOW, COLLATERAL, COLLATERAL);
         org.staking = ITestOrgStakingFactory(stakingFactory).getInstance(org.token);
@@ -262,8 +299,9 @@ contract DeployTestOrg is Script {
             abi.decode(vm.parseJson(vm.readFile(vm.envString("TEST_ORG_CONFIG"))), (TestOrgBootstrap.Config));
         address operator = vm.envAddress("TEST_ORG_OPERATOR");
         address voter = vm.envAddress("TEST_ORG_VOTER");
+        address keeper = vm.envAddress("TEST_ORG_KEEPER");
         vm.startBroadcast(operator);
-        TestOrgBootstrap bootstrap = new TestOrgBootstrap(config, voter);
+        TestOrgBootstrap bootstrap = new TestOrgBootstrap(config, operator, voter, keeper);
         vm.stopBroadcast();
         TestOrgBootstrap.Addresses memory org = bootstrap.deployed();
         console2.log(

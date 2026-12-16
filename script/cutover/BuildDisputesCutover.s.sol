@@ -304,7 +304,30 @@ contract BuildDisputesCutover is DisputesConfig {
         if (config.identity.useOptimisticIdentityRegistry) {
             revert CutoverCheckFailed("Initial Keeper enrollment requires the DAO-managed identity registry");
         }
-        actions = new Action[](6 + policy.keepers.length);
+        Action[] memory configure = _configureActions(config, d);
+        actions = new Action[](configure.length + policy.keepers.length);
+        for (uint256 i; i < configure.length; ++i) {
+            actions[i] = configure[i];
+        }
+        for (uint256 i; i < policy.keepers.length; ++i) {
+            address keeper = policy.keepers[i];
+            address[] memory accounts = new address[](1);
+            accounts[0] = keeper;
+            actions[configure.length + i] = Action(
+                d.identityRegistry,
+                abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)),
+                string.concat("Enroll Keeper ", vm.toString(keeper))
+            );
+        }
+    }
+
+    /// @dev Policy, token and randomness settings shared by every setup path.
+    function _configureActions(Config memory config, Deployment memory d)
+        internal
+        pure
+        returns (Action[] memory actions)
+    {
+        actions = new Action[](6);
         actions[0] = Action(
             d.sortition,
             abi.encodeCall(SortitionModule.changeStakeWeightStrategy, (HoneyStakeWeightStrategy(d.weighting))),
@@ -365,16 +388,6 @@ contract BuildDisputesCutover is DisputesConfig {
             abi.encodeCall(IDisputesRandomnessGovernance.changeConsumer, (d.sortition)),
             "Connect the randomness provider to sortition"
         );
-        for (uint256 i; i < policy.keepers.length; ++i) {
-            address keeper = policy.keepers[i];
-            address[] memory accounts = new address[](1);
-            accounts[0] = keeper;
-            actions[6 + i] = Action(
-                d.identityRegistry,
-                abi.encodeCall(IdentityRegistry.verifyIdentity, (keeper, accounts)),
-                string.concat("Enroll Keeper ", vm.toString(keeper))
-            );
-        }
     }
 
     function _switchActions(
@@ -382,7 +395,7 @@ contract BuildDisputesCutover is DisputesConfig {
         Deployment memory d,
         DisputesReadiness.Policy memory policy,
         bool enableCashier
-    ) private pure returns (Action[] memory actions) {
+    ) internal pure returns (Action[] memory actions) {
         actions = new Action[](11);
         actions[0] = Action(
             d.readinessGuard,

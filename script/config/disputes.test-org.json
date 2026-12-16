@@ -70,7 +70,7 @@
     "exitDelay": 900,
     "responseBond": 100000000000000000,
     "responseDuration": 300,
-    "useOptimisticIdentityRegistry": false
+    "useOptimisticIdentityRegistry": true
   },
   "rng": "0x0000000000000000000000000000000000000000",
   "wrappedNative": "0xe91d153e0b41518a2ce8dd3d7944fa863463a97d"
