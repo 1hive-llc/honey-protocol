@@ -541,6 +541,120 @@ contract OptimisticIdentityRegistryTest is Test {
         assertEq(miniStake.lockedBalanceOf(alice, StakeContext.IDENTITY_BOND), BOND);
     }
 
+    function testDepositAndApplyChallengeDefenseRejectionAndNoDecision() public {
+        address alice = address(0xA11C);
+        address bob = address(0xB0BB);
+        token.mint(alice, 40 ether);
+        token.mint(bob, 40 ether);
+
+        // Alice applies via depositAndApply, is challenged, defends, and loses (ruling = 2).
+        vm.startPrank(alice);
+        token.approve(address(stakeRegistry), 20 ether);
+        stakeRegistry.deposit(20 ether);
+        stakeRegistry.approveManager(StakeContext.REGISTRY_RESPONSE_BOND, address(registry), 20 ether);
+        token.approve(address(registry), BOND);
+        uint256 appAlice = registry.depositAndApply(keccak256("alice-proof"));
+        vm.stopPrank();
+
+        vm.prank(challenger);
+        registry.challengeApplication(appAlice, keccak256("challenge-alice"));
+        vm.prank(alice);
+        uint256 disputeAlice = registry.defendApplication(appAlice, keccak256("defend-alice"), 0);
+        arbitrator.rule(disputeAlice, 2);
+        registry.resolveApplication(appAlice);
+
+        assertFalse(registry.isVerified(alice));
+        assertEq(uint256(registry.statusOf(alice)), uint256(IIdentityRegistry.IdentityStatus.Revoked));
+        assertEq(stakeRegistry.lockedBalanceOf(alice), 0);
+        assertEq(token.balanceOf(address(registry)), 0);
+        assertEq(token.allowance(address(registry), address(stakeRegistry)), 0);
+
+        // Bob applies via depositAndApply, is challenged, defends, and gets no decision (ruling = 0).
+        vm.startPrank(bob);
+        token.approve(address(stakeRegistry), 20 ether);
+        stakeRegistry.deposit(20 ether);
+        stakeRegistry.approveManager(StakeContext.REGISTRY_RESPONSE_BOND, address(registry), 20 ether);
+        token.approve(address(registry), BOND);
+        uint256 appBob = registry.depositAndApply(keccak256("bob-proof"));
+        vm.stopPrank();
+
+        vm.prank(challenger);
+        registry.challengeApplication(appBob, keccak256("challenge-bob"));
+        vm.prank(bob);
+        uint256 disputeBob = registry.defendApplication(appBob, keccak256("defend-bob"), 0);
+        arbitrator.rule(disputeBob, 0);
+        registry.resolveApplication(appBob);
+
+        assertFalse(registry.isVerified(bob));
+        assertEq(stakeRegistry.lockedBalanceOf(bob), 0);
+        assertEq(stakeRegistry.withdrawableBalanceOf(bob), 30 ether);
+        assertEq(token.balanceOf(address(registry)), 0);
+    }
+
+    function testMiniMeApproveAndCallConsecutiveUsersAndSettlements() public {
+        (MockMiniMeHoney hny, StakeRegistry miniStake, OptimisticIdentityRegistry miniId) = _newMiniMeRegistry();
+        address alice = address(0xA11C);
+        address bob = address(0xB0BB);
+        address ch = address(0xC4A1);
+        hny.mint(alice, 40 ether);
+        hny.mint(bob, 40 ether);
+        hny.mint(ch, 40 ether);
+
+        // Prep challenger + response bond deposits inside StakeRegistry.
+        vm.startPrank(ch);
+        hny.approve(address(miniStake), 40 ether);
+        miniStake.deposit(40 ether);
+        miniStake.approveManager(StakeContext.REGISTRY_CHALLENGE_BOND, address(miniId), 40 ether);
+        vm.stopPrank();
+
+        // Consecutive MiniMe approveAndCall applications by distinct accounts.
+        vm.prank(alice);
+        assertTrue(hny.approveAndCall(address(miniId), BOND, abi.encode(keccak256("alice"))));
+        vm.prank(bob);
+        assertTrue(hny.approveAndCall(address(miniId), BOND, abi.encode(keccak256("bob"))));
+
+        assertEq(miniId.applicationCount(), 2);
+        assertEq(hny.balanceOf(address(miniId)), 0);
+        assertEq(hny.allowance(address(miniId), address(miniStake)), 0);
+        assertEq(hny.allowance(alice, address(miniId)), 0);
+        assertEq(hny.allowance(bob, address(miniId)), 0);
+        assertEq(miniStake.lockedBalanceOf(alice, StakeContext.IDENTITY_BOND), BOND);
+        assertEq(miniStake.lockedBalanceOf(bob, StakeContext.IDENTITY_BOND), BOND);
+
+        // Fund response bonds and settle Alice as rejected (ruling = 2) and Bob as no-decision (ruling = 0).
+        vm.startPrank(alice);
+        hny.approve(address(miniStake), BOND);
+        miniStake.deposit(BOND);
+        miniStake.approveManager(StakeContext.REGISTRY_RESPONSE_BOND, address(miniId), BOND);
+        vm.stopPrank();
+        vm.startPrank(bob);
+        hny.approve(address(miniStake), BOND);
+        miniStake.deposit(BOND);
+        miniStake.approveManager(StakeContext.REGISTRY_RESPONSE_BOND, address(miniId), BOND);
+        vm.stopPrank();
+
+        vm.prank(ch);
+        miniId.challengeApplication(1, keccak256("c1"));
+        vm.prank(alice);
+        uint256 d1 = miniId.defendApplication(1, keccak256("r1"), 0);
+        arbitrator.rule(d1, 2);
+        miniId.resolveApplication(1);
+        assertEq(uint256(miniId.statusOf(alice)), uint256(IIdentityRegistry.IdentityStatus.Revoked));
+        assertEq(miniStake.lockedBalanceOf(alice), 0);
+        assertEq(hny.balanceOf(ch), 20 ether);
+
+        vm.prank(ch);
+        miniId.challengeApplication(2, keccak256("c2"));
+        vm.prank(bob);
+        uint256 d2 = miniId.defendApplication(2, keccak256("r2"), 0);
+        arbitrator.rule(d2, 0);
+        miniId.resolveApplication(2);
+        assertFalse(miniId.isVerified(bob));
+        assertEq(miniStake.lockedBalanceOf(bob), 0);
+        assertEq(miniStake.withdrawableBalanceOf(bob), 20 ether);
+        assertEq(hny.balanceOf(address(miniId)), 0);
+    }
+
     function _verifyUnchallenged(address account) internal returns (uint256 applicationId) {
         applicationId = _apply(account, "proof");
         vm.warp(block.timestamp + CHALLENGE_DURATION);

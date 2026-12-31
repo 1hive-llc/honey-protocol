@@ -39,6 +39,7 @@ contract KlerosAgreementAdapter {
     IKlerosAgreementCore public immutable core;
     IERC20 public immutable honey;
     address public immutable agreement;
+    uint256 public constant AUTO_RESOLVE_GAS_RESERVE = 50_000;
     bytes public extraData;
     mapping(uint256 => Dispute) public disputes;
     mapping(uint256 => uint256) public agreementDisputeByCore;
@@ -129,11 +130,16 @@ contract KlerosAgreementAdapter {
         dispute.finalised = true;
         emit RulingReceived(id, coreId, ruling, dispute.agreementRuling);
 
-        // Best-effort auto-resolve: state is already finalised so any Agreement failure falls back to manual resolve().
-        try IAgreementResolvable(agreement).resolve(id) {
-            emit AgreementAutoResolved(id, coreId);
-        } catch (bytes memory reason) {
-            emit AgreementAutoResolveFailed(id, coreId, reason);
+        // Best-effort auto-resolve: state is already finalised and gas is reserved so failure falls back cleanly.
+        uint256 availableGas = gasleft();
+        if (availableGas > AUTO_RESOLVE_GAS_RESERVE) {
+            try IAgreementResolvable(agreement).resolve{gas: availableGas - AUTO_RESOLVE_GAS_RESERVE}(id) {
+                emit AgreementAutoResolved(id, coreId);
+            } catch (bytes memory reason) {
+                emit AgreementAutoResolveFailed(id, coreId, reason);
+            }
+        } else {
+            emit AgreementAutoResolveFailed(id, coreId, "");
         }
     }
 

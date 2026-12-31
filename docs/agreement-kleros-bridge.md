@@ -40,14 +40,19 @@ choices above 2 revert.
 | 2, submitter | 4, accept action |
 
 Once Core delivers a ruling, the adapter records `agreementRuling`, sets `finalised = true`,
-emits `RulingReceived`, and then makes a best-effort call to `agreement.resolve(adapterDisputeId)`.
-If auto-resolve succeeds, the adapter emits `AgreementAutoResolved(disputeId, coreId)` and
-the disputable application settles in the same transaction. If `agreement.resolve` reverts,
-panics, or runs out of gas within the subcall, the adapter catches the failure, emits
-`AgreementAutoResolveFailed(disputeId, coreId, reason)`, and keeps the ruling finalised so
-anyone can still call `agreement.resolve(adapterDisputeId)` manually later. Calling
-`rule(adapterDisputeId)` returns the address subject and finalised ruling. The disputable
-application controls the resulting proposal and execution.
+emits `RulingReceived`, and then makes a best-effort call to `agreement.resolve(adapterDisputeId)`
+forwarding `gasleft() - AUTO_RESOLVE_GAS_RESERVE` (`50_000` gas reserved). Reserving gas ensures
+emitting `AgreementAutoResolveFailed` and returning to `KlerosCore.executeRuling()` succeed even
+if `agreement.resolve()` runs out of gas inside its subcall. If auto-resolve succeeds, the adapter
+emits `AgreementAutoResolved(disputeId, coreId)` and the disputable application settles in the
+same transaction. If `agreement.resolve` reverts, panics, or exhausts its forwarded gas — or if
+remaining gas at that point is at or below `AUTO_RESOLVE_GAS_RESERVE` (skipping auto-resolve with
+empty `reason`) — the adapter emits `AgreementAutoResolveFailed(disputeId, coreId, reason)` and
+keeps the ruling finalised so anyone can call `agreement.resolve(adapterDisputeId)` manually later.
+Callers still must supply enough gas to execute `KlerosCore.executeRuling()`, record finality, emit
+`RulingReceived`, and cover `AUTO_RESOLVE_GAS_RESERVE`. Calling `rule(adapterDisputeId)` returns
+the address subject and finalised ruling. The disputable application controls the resulting
+proposal and execution.
 
 ## Local proof and deployment review
 

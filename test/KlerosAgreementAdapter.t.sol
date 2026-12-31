@@ -47,6 +47,7 @@ contract ResolvingAgreementStub {
     bool public reentryReverted;
 
     error CustomBoom();
+    error AlreadyResolved();
 
     function configure(KlerosAgreementAdapter adapter_, AgreementCoreStub core_) external {
         adapter = adapter_;
@@ -75,6 +76,7 @@ contract ResolvingAgreementStub {
             (bool ok,) = address(adapter).call(abi.encodeWithSignature("rule(uint256,uint256)", uint256(0), uint256(1)));
             reentryReverted = !ok;
         }
+        if (resolvedCount > 0) revert AlreadyResolved();
         (observedSubject, observedRuling) = adapter.rule(disputeId);
         resolvedCount++;
         lastDisputeId = disputeId;
@@ -188,6 +190,29 @@ contract KlerosAgreementAdapterTest is Test {
         assertEq(ruling, 4);
     }
 
+    function _assertManualRetrySettlesOnce(
+        ResolvingAgreementStub resolving,
+        KlerosAgreementAdapter resolvingAdapter,
+        uint256 disputeId,
+        uint256 expectedRuling
+    ) internal {
+        assertEq(resolving.resolvedCount(), 0);
+        vm.prank(address(resolving));
+        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
+        assertEq(subject, address(resolving));
+        assertEq(ruling, expectedRuling);
+
+        resolving.setMode(ResolvingAgreementStub.Mode.Succeed);
+        resolving.resolve(disputeId);
+        assertEq(resolving.resolvedCount(), 1);
+        assertEq(resolving.lastDisputeId(), disputeId);
+        assertEq(resolving.observedSubject(), address(resolving));
+        assertEq(resolving.observedRuling(), expectedRuling);
+
+        vm.expectRevert(ResolvingAgreementStub.AlreadyResolved.selector);
+        resolving.resolve(disputeId);
+    }
+
     function testAutoResolveRevertFallsBackWithoutBlockingFinality() public {
         (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId) =
             _newResolvingAdapter();
@@ -199,11 +224,7 @@ contract KlerosAgreementAdapterTest is Test {
         );
         core.deliver(resolvingAdapter, 0, 1);
 
-        assertEq(resolving.resolvedCount(), 0);
-        vm.prank(address(resolving));
-        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
-        assertEq(subject, address(resolving));
-        assertEq(ruling, 3);
+        _assertManualRetrySettlesOnce(resolving, resolvingAdapter, disputeId, 3);
     }
 
     function testAutoResolvePanicFallsBackWithoutBlockingFinality() public {
@@ -217,27 +238,30 @@ contract KlerosAgreementAdapterTest is Test {
         );
         core.deliver(resolvingAdapter, 0, 0);
 
-        assertEq(resolving.resolvedCount(), 0);
-        vm.prank(address(resolving));
-        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
-        assertEq(subject, address(resolving));
-        assertEq(ruling, 2);
+        _assertManualRetrySettlesOnce(resolving, resolvingAdapter, disputeId, 2);
     }
 
-    function testAutoResolveOutOfGasFallsBackWhenCallerHasHeadroom() public {
+    function testAutoResolveOutOfGasFallsBackUnderTightGasWithReserve() public {
         (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId) =
             _newResolvingAdapter();
         resolving.setMode(ResolvingAgreementStub.Mode.OutOfGas);
 
         vm.expectEmit(true, true, false, true, address(resolvingAdapter));
         emit KlerosAgreementAdapter.AgreementAutoResolveFailed(disputeId, 0, "");
-        // Bound gas so the inner 100k-slot allocation runs out of gas while the outer frame emits the fallback event.
-        core.deliver{gas: 2_000_000}(resolvingAdapter, 0, 2);
+        // Bare 63/64 forwarding leaves ~2.8k gas at 180k total; AUTO_RESOLVE_GAS_RESERVE protects finality.
+        core.deliver{gas: 180_000}(resolvingAdapter, 0, 2);
 
-        assertEq(resolving.resolvedCount(), 0);
-        vm.prank(address(resolving));
-        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
-        assertEq(subject, address(resolving));
-        assertEq(ruling, 4);
+        _assertManualRetrySettlesOnce(resolving, resolvingAdapter, disputeId, 4);
+    }
+
+    function testAutoResolveSkipsWhenGasAtOrBelowReserve() public {
+        (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId) =
+            _newResolvingAdapter();
+        // Record baseline: even in Succeed mode, if remaining gas <= AUTO_RESOLVE_GAS_RESERVE, resolve() is skipped.
+        vm.expectEmit(true, true, false, true, address(resolvingAdapter));
+        emit KlerosAgreementAdapter.AgreementAutoResolveFailed(disputeId, 0, "");
+        core.deliver{gas: 95_000}(resolvingAdapter, 0, 2);
+
+        _assertManualRetrySettlesOnce(resolving, resolvingAdapter, disputeId, 4);
     }
 }

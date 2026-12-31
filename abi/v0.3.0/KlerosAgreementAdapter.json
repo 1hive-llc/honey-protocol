@@ -28,6 +28,19 @@
     },
     {
       "type": "function",
+      "name": "AUTO_RESOLVE_GAS_RESERVE",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
       "name": "agreement",
       "inputs": [],
       "outputs": [
@@ -462,6 +475,7 @@
     }
   ],
   "selectors": {
+    "AUTO_RESOLVE_GAS_RESERVE()": "0x40497d3b",
     "agreement()": "0x7db3a946",
     "agreementDisputeByCore(uint256)": "0x6ac7f93f",
     "closeEvidencePeriod(uint256)": "0x7e9adccf",

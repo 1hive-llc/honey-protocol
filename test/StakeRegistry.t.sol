@@ -582,6 +582,59 @@ contract StakeRegistryTest is Test {
         assertEq(registry.managerAllowance(user, StakeContext.IDENTITY_BOND, manager), existingAllowance);
     }
 
+    function testDepositAndAllocateRepeatedAndAcrossManagerRotation() public {
+        address replacement = address(new RegistryModuleFixture());
+        token.mint(manager, 60 ether);
+        token.mint(replacement, 25 ether);
+
+        vm.startPrank(manager);
+        token.approve(address(registry), 60 ether);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 15 ether);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockB, 15 ether);
+        vm.stopPrank();
+
+        // Schedule rotation: original manager stays active until activateManager after delay.
+        vm.prank(owner);
+        registry.setManager(StakeContext.IDENTITY_BOND, replacement);
+        assertEq(registry.contextManager(StakeContext.IDENTITY_BOND), manager);
+
+        vm.prank(manager);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 20 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), 45 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockB), 15 ether);
+        assertEq(registry.totalDeposited(), 60 ether);
+
+        // Activate replacement: replacement cannot mutate old locks, only create new ones.
+        vm.warp(block.timestamp + registry.MANAGER_CHANGE_DELAY());
+        registry.activateManager(StakeContext.IDENTITY_BOND);
+        assertEq(registry.contextManager(StakeContext.IDENTITY_BOND), replacement);
+
+        vm.startPrank(replacement);
+        token.approve(address(registry), 25 ether);
+        vm.expectRevert(StakeRegistry.NotManager.selector);
+        registry.release(user, StakeContext.IDENTITY_BOND, lockA, 1 ether);
+        vm.expectRevert(StakeRegistry.NotManager.selector);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 1 ether);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, keccak256("lock-c"), 25 ether);
+        vm.stopPrank();
+
+        // Original lock creator retains settlement authority over locks it created.
+        vm.startPrank(manager);
+        registry.release(user, StakeContext.IDENTITY_BOND, lockA, 20 ether);
+        registry.slash(user, StakeContext.IDENTITY_BOND, lockA, recipient, 10 ether);
+        registry.spendLocked(user, StakeContext.IDENTITY_BOND, lockA, recipient, 15 ether);
+        vm.stopPrank();
+
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), 0);
+        assertEq(registry.lockManager(user, StakeContext.IDENTITY_BOND, lockA), address(0));
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockB), 15 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, keccak256("lock-c")), 25 ether);
+        assertEq(registry.withdrawableBalanceOf(user), 20 ether);
+        assertEq(token.balanceOf(recipient), 25 ether);
+        assertEq(registry.totalDeposited(), 60 ether);
+    }
+
     function _deposit(address account, uint256 amount) internal {
         vm.prank(account);
         registry.deposit(amount);
