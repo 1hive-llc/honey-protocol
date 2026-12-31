@@ -41,6 +41,7 @@ contract ResolvingAgreementStub {
     AgreementCoreStub public core;
     Mode public mode;
     uint256 public resolvedCount;
+    uint256 public resolveAttempts;
     uint256 public lastDisputeId;
     uint256 public observedRuling;
     address public observedSubject;
@@ -63,6 +64,7 @@ contract ResolvingAgreementStub {
     }
 
     function resolve(uint256 disputeId) external {
+        resolveAttempts++;
         if (mode == Mode.RevertCustom) revert CustomBoom();
         if (mode == Mode.Panic) assert(false);
         if (mode == Mode.OutOfGas) {
@@ -260,8 +262,10 @@ contract KlerosAgreementAdapterTest is Test {
         // Record baseline: even in Succeed mode, if remaining gas <= AUTO_RESOLVE_GAS_RESERVE, resolve() is skipped.
         vm.expectEmit(true, true, false, true, address(resolvingAdapter));
         emit KlerosAgreementAdapter.AgreementAutoResolveFailed(disputeId, 0, "");
-        core.deliver{gas: 95_000}(resolvingAdapter, 0, 2);
+        core.deliver{gas: 70_000}(resolvingAdapter, 0, 2);
 
+        assertEq(resolving.resolveAttempts(), 0);
         _assertManualRetrySettlesOnce(resolving, resolvingAdapter, disputeId, 4);
+        assertEq(resolving.resolveAttempts(), 1);
     }
 }
