@@ -1,0 +1,15 @@
+{
+  "abi": [
+    {
+      "type": "error",
+      "name": "SafeERC20CallFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "SafeERC20OperationFailed",
+      "inputs": []
+    }
+  ],
+  "selectors": {}
+}

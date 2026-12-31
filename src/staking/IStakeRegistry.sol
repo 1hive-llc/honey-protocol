@@ -40,6 +40,10 @@ interface IStakeRegistry {
     /// @notice Lock existing deposited stake into a protocol context.
     function allocate(address account, bytes32 context, bytes32 lockId, uint256 amount) external;
 
+    /// @notice Pull tokens from an authorized context manager and lock them directly into `context`/`lockId` for `account`.
+    /// @dev Does not read or consume `managerAllowance` or touch `account`'s existing withdrawable balance.
+    function depositAndAllocate(address account, bytes32 context, bytes32 lockId, uint256 amount) external;
+
     /// @notice Release a context lock back to the account's withdrawable stake balance.
     function release(address account, bytes32 context, bytes32 lockId, uint256 amount) external;
 

@@ -28,6 +28,59 @@ contract AgreementCoreStub {
     }
 }
 
+contract ResolvingAgreementStub {
+    enum Mode {
+        Succeed,
+        RevertCustom,
+        Panic,
+        OutOfGas,
+        TryReenter
+    }
+
+    KlerosAgreementAdapter public adapter;
+    AgreementCoreStub public core;
+    Mode public mode;
+    uint256 public resolvedCount;
+    uint256 public lastDisputeId;
+    uint256 public observedRuling;
+    address public observedSubject;
+    bool public reentryReverted;
+
+    error CustomBoom();
+
+    function configure(KlerosAgreementAdapter adapter_, AgreementCoreStub core_) external {
+        adapter = adapter_;
+        core = core_;
+    }
+
+    function setMode(Mode mode_) external {
+        mode = mode_;
+    }
+
+    function create(uint256 choices, bytes calldata context) external returns (uint256) {
+        return adapter.createDispute(choices, context);
+    }
+
+    function resolve(uint256 disputeId) external {
+        if (mode == Mode.RevertCustom) revert CustomBoom();
+        if (mode == Mode.Panic) assert(false);
+        if (mode == Mode.OutOfGas) {
+            uint256[] memory sink = new uint256[](100_000);
+            for (uint256 i; i < sink.length; ++i) {
+                sink[i] = i;
+            }
+            return;
+        }
+        if (mode == Mode.TryReenter) {
+            (bool ok,) = address(adapter).call(abi.encodeWithSignature("rule(uint256,uint256)", uint256(0), uint256(1)));
+            reentryReverted = !ok;
+        }
+        (observedSubject, observedRuling) = adapter.rule(disputeId);
+        resolvedCount++;
+        lastDisputeId = disputeId;
+    }
+}
+
 contract KlerosAgreementAdapterTest is Test {
     MockERC20 honey;
     AgreementCoreStub core;
@@ -99,5 +152,92 @@ contract KlerosAgreementAdapterTest is Test {
         assertEq(honey.balanceOf(address(core)), 0);
         vm.expectRevert(KlerosAgreementAdapter.UnsupportedChoices.selector);
         adapter.createDispute(3, "context");
+    }
+
+    function _newResolvingAdapter()
+        internal
+        returns (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId)
+    {
+        resolving = new ResolvingAgreementStub();
+        resolvingAdapter =
+            new KlerosAgreementAdapter(IKlerosAgreementCore(address(core)), honey, address(resolving), hex"01");
+        resolving.configure(resolvingAdapter, core);
+        honey.mint(address(resolving), 20 ether);
+        vm.prank(address(resolving));
+        honey.approve(address(resolvingAdapter), 20 ether);
+        disputeId = resolving.create(2, "auto-resolve");
+    }
+
+    function testAutoResolvesAgreementAndBlocksReentry() public {
+        (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId) =
+            _newResolvingAdapter();
+        resolving.setMode(ResolvingAgreementStub.Mode.TryReenter);
+
+        vm.expectEmit(true, true, false, false, address(resolvingAdapter));
+        emit KlerosAgreementAdapter.AgreementAutoResolved(disputeId, 0);
+        core.deliver(resolvingAdapter, 0, 2);
+
+        assertEq(resolving.resolvedCount(), 1);
+        assertEq(resolving.lastDisputeId(), disputeId);
+        assertEq(resolving.observedSubject(), address(resolving));
+        assertEq(resolving.observedRuling(), 4);
+        assertTrue(resolving.reentryReverted());
+        vm.prank(address(resolving));
+        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
+        assertEq(subject, address(resolving));
+        assertEq(ruling, 4);
+    }
+
+    function testAutoResolveRevertFallsBackWithoutBlockingFinality() public {
+        (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId) =
+            _newResolvingAdapter();
+        resolving.setMode(ResolvingAgreementStub.Mode.RevertCustom);
+
+        vm.expectEmit(true, true, false, true, address(resolvingAdapter));
+        emit KlerosAgreementAdapter.AgreementAutoResolveFailed(
+            disputeId, 0, abi.encodeWithSelector(ResolvingAgreementStub.CustomBoom.selector)
+        );
+        core.deliver(resolvingAdapter, 0, 1);
+
+        assertEq(resolving.resolvedCount(), 0);
+        vm.prank(address(resolving));
+        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
+        assertEq(subject, address(resolving));
+        assertEq(ruling, 3);
+    }
+
+    function testAutoResolvePanicFallsBackWithoutBlockingFinality() public {
+        (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId) =
+            _newResolvingAdapter();
+        resolving.setMode(ResolvingAgreementStub.Mode.Panic);
+
+        vm.expectEmit(true, true, false, true, address(resolvingAdapter));
+        emit KlerosAgreementAdapter.AgreementAutoResolveFailed(
+            disputeId, 0, abi.encodeWithSignature("Panic(uint256)", 0x01)
+        );
+        core.deliver(resolvingAdapter, 0, 0);
+
+        assertEq(resolving.resolvedCount(), 0);
+        vm.prank(address(resolving));
+        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
+        assertEq(subject, address(resolving));
+        assertEq(ruling, 2);
+    }
+
+    function testAutoResolveOutOfGasFallsBackWhenCallerHasHeadroom() public {
+        (ResolvingAgreementStub resolving, KlerosAgreementAdapter resolvingAdapter, uint256 disputeId) =
+            _newResolvingAdapter();
+        resolving.setMode(ResolvingAgreementStub.Mode.OutOfGas);
+
+        vm.expectEmit(true, true, false, true, address(resolvingAdapter));
+        emit KlerosAgreementAdapter.AgreementAutoResolveFailed(disputeId, 0, "");
+        // Bound gas so the inner 100k-slot allocation runs out of gas while the outer frame emits the fallback event.
+        core.deliver{gas: 2_000_000}(resolvingAdapter, 0, 2);
+
+        assertEq(resolving.resolvedCount(), 0);
+        vm.prank(address(resolving));
+        (address subject, uint256 ruling) = resolvingAdapter.rule(disputeId);
+        assertEq(subject, address(resolving));
+        assertEq(ruling, 4);
     }
 }

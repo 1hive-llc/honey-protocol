@@ -467,6 +467,121 @@ contract StakeRegistryTest is Test {
         assertEq(registry.lockedBalanceOf(user), identityValue + courtValue);
     }
 
+    function testDepositAndAllocateLocksWithoutAllowanceOrTouchingWithdrawable() public {
+        _deposit(user, 50 ether);
+        vm.prank(user);
+        registry.approveManager(StakeContext.IDENTITY_BOND, manager, 5 ether);
+
+        token.mint(manager, 30 ether);
+        vm.startPrank(manager);
+        token.approve(address(registry), 30 ether);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 30 ether);
+        vm.stopPrank();
+
+        assertEq(registry.totalBalanceOf(user), 80 ether);
+        assertEq(registry.withdrawableBalanceOf(user), 50 ether);
+        assertEq(registry.lockedBalanceOf(user), 30 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), 30 ether);
+        assertEq(registry.managerAllowance(user, StakeContext.IDENTITY_BOND, manager), 5 ether);
+        assertEq(registry.totalDeposited(), 80 ether);
+        assertEq(token.balanceOf(manager), 0);
+        assertEq(token.allowance(manager, address(registry)), 0);
+
+        vm.prank(manager);
+        registry.release(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
+        assertEq(registry.withdrawableBalanceOf(user), 60 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), 20 ether);
+
+        vm.prank(manager);
+        registry.slash(user, StakeContext.IDENTITY_BOND, lockA, recipient, 8 ether);
+        assertEq(token.balanceOf(recipient), 8 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), 12 ether);
+
+        vm.prank(manager);
+        registry.spendLocked(user, StakeContext.IDENTITY_BOND, lockA, recipient, 12 ether);
+        assertEq(token.balanceOf(recipient), 20 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), 0);
+        assertEq(registry.lockManager(user, StakeContext.IDENTITY_BOND, lockA), address(0));
+        assertEq(registry.totalDeposited(), 60 ether);
+    }
+
+    function testDepositAndAllocateChecksAuthZeroAndExistingLockManager() public {
+        address otherManager = address(new RegistryModuleFixture());
+        token.mint(manager, 20 ether);
+        token.mint(otherManager, 20 ether);
+        vm.prank(manager);
+        token.approve(address(registry), 20 ether);
+        vm.prank(otherManager);
+        token.approve(address(registry), 20 ether);
+
+        vm.prank(otherManager);
+        vm.expectRevert(StakeRegistry.NotManager.selector);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
+
+        vm.prank(manager);
+        vm.expectRevert(StakeRegistry.ZeroAddress.selector);
+        registry.depositAndAllocate(address(0), StakeContext.IDENTITY_BOND, lockA, 10 ether);
+
+        vm.prank(manager);
+        vm.expectRevert(StakeRegistry.ZeroAmount.selector);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 0);
+
+        vm.prank(manager);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
+
+        vm.prank(owner);
+        registry.setManager(StakeContext.IDENTITY_BOND, otherManager);
+        vm.warp(block.timestamp + registry.MANAGER_CHANGE_DELAY());
+        registry.activateManager(StakeContext.IDENTITY_BOND);
+
+        vm.prank(otherManager);
+        vm.expectRevert(StakeRegistry.NotManager.selector);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 5 ether);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), 10 ether);
+        assertEq(token.balanceOf(otherManager), 20 ether);
+    }
+
+    function testDepositAndAllocateRejectsShortDelivery() public {
+        DepositTokenFixture fixture = new DepositTokenFixture();
+        StakeRegistry ledger = new StakeRegistry(IERC20(address(fixture)), owner);
+        fixture.setUpDeposit(ledger, true);
+        vm.prank(owner);
+        ledger.setManager(StakeContext.IDENTITY_BOND, address(this));
+        fixture.approve(address(ledger), 10 ether);
+
+        vm.expectRevert(StakeRegistry.IncorrectDeposit.selector);
+        ledger.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, 10 ether);
+        assertEq(ledger.totalDeposited(), 0);
+        assertEq(ledger.lockedBalanceOf(user), 0);
+        assertEq(fixture.balanceOf(address(ledger)), 0);
+    }
+
+    function testFuzzDepositAndAllocatePreservesWithdrawableAndAllowance(
+        uint96 existingDeposit,
+        uint96 existingAllowance,
+        uint96 directAmount
+    ) public {
+        vm.assume(directAmount > 0);
+        if (existingDeposit > 0) {
+            token.mint(user, existingDeposit);
+            _deposit(user, existingDeposit);
+        }
+        vm.prank(user);
+        registry.approveManager(StakeContext.IDENTITY_BOND, manager, existingAllowance);
+
+        token.mint(manager, directAmount);
+        vm.startPrank(manager);
+        token.approve(address(registry), directAmount);
+        registry.depositAndAllocate(user, StakeContext.IDENTITY_BOND, lockA, directAmount);
+        vm.stopPrank();
+
+        assertEq(registry.withdrawableBalanceOf(user), existingDeposit);
+        assertEq(registry.lockedBalanceOf(user, StakeContext.IDENTITY_BOND, lockA), directAmount);
+        assertEq(registry.totalBalanceOf(user), uint256(existingDeposit) + uint256(directAmount));
+        assertEq(registry.totalDeposited(), uint256(existingDeposit) + uint256(directAmount));
+        assertEq(registry.managerAllowance(user, StakeContext.IDENTITY_BOND, manager), existingAllowance);
+    }
+
     function _deposit(address account, uint256 amount) internal {
         vm.prank(account);
         registry.deposit(amount);

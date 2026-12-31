@@ -11,6 +11,10 @@ interface IKlerosAgreementCore {
         returns (uint256);
 }
 
+interface IAgreementResolvable {
+    function resolve(uint256 disputeId) external;
+}
+
 /// @notice Single-Agreement bridge from Aragon's arbitrator interface to Honey-funded Kleros.
 /// @dev Fresh deployment only. Configure Agreement with its optional app-fees cashier disabled.
 contract KlerosAgreementAdapter {
@@ -44,6 +48,8 @@ contract KlerosAgreementAdapter {
     event RulingReceived(
         uint256 indexed disputeId, uint256 indexed coreId, uint256 klerosRuling, uint256 agreementRuling
     );
+    event AgreementAutoResolved(uint256 indexed disputeId, uint256 indexed coreId);
+    event AgreementAutoResolveFailed(uint256 indexed disputeId, uint256 indexed coreId, bytes reason);
 
     modifier onlyAgreement() {
         if (msg.sender != agreement) revert AgreementOnly();
@@ -122,6 +128,13 @@ contract KlerosAgreementAdapter {
         dispute.agreementRuling = ruling + 2;
         dispute.finalised = true;
         emit RulingReceived(id, coreId, ruling, dispute.agreementRuling);
+
+        // Best-effort auto-resolve: state is already finalised so any Agreement failure falls back to manual resolve().
+        try IAgreementResolvable(agreement).resolve(id) {
+            emit AgreementAutoResolved(id, coreId);
+        } catch (bytes memory reason) {
+            emit AgreementAutoResolveFailed(id, coreId, reason);
+        }
     }
 
     /// @notice Agreement pulls the final ruling during resolve(); reading never executes an action.

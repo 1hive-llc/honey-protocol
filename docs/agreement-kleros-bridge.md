@@ -39,9 +39,15 @@ choices above 2 revert.
 | 1, challenger | 3, reject action |
 | 2, submitter | 4, accept action |
 
-Once Core delivers a ruling, Agreement can read `rule(adapterDisputeId)`, which
-returns an address subject and the ruling. Agreement resolves its challenge
-separately. The disputable application controls the resulting proposal and execution.
+Once Core delivers a ruling, the adapter records `agreementRuling`, sets `finalised = true`,
+emits `RulingReceived`, and then makes a best-effort call to `agreement.resolve(adapterDisputeId)`.
+If auto-resolve succeeds, the adapter emits `AgreementAutoResolved(disputeId, coreId)` and
+the disputable application settles in the same transaction. If `agreement.resolve` reverts,
+panics, or runs out of gas within the subcall, the adapter catches the failure, emits
+`AgreementAutoResolveFailed(disputeId, coreId, reason)`, and keeps the ruling finalised so
+anyone can still call `agreement.resolve(adapterDisputeId)` manually later. Calling
+`rule(adapterDisputeId)` returns the address subject and finalised ruling. The disputable
+application controls the resulting proposal and execution.
 
 ## Local proof and deployment review
 

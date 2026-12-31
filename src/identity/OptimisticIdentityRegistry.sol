@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IIdentityRegistry} from "./IIdentityRegistry.sol";
 import {IStakeRegistry} from "../staking/IStakeRegistry.sol";
 import {StakeContext} from "../staking/StakeContext.sol";
 import {IOptimisticArbitrator} from "../optimistic/IOptimisticArbitrator.sol";
+import {IApproveAndCallFallBack} from "../token/IApproveAndCallFallBack.sol";
+import {IERC20} from "../token/IERC20.sol";
+import {SafeERC20} from "../token/SafeERC20.sol";
 
 /// @notice MVP optimistic identity registry backed by generic ERC20 stake bonds and court rulings.
 /// @dev This contract is an implementation scaffold for the Honey v2 roadmap. It keeps on-chain
 ///      identity data minimal: accounts, statuses, opaque evidence hashes, bonds, and dispute ids.
-contract OptimisticIdentityRegistry is IIdentityRegistry {
+contract OptimisticIdentityRegistry is IIdentityRegistry, IApproveAndCallFallBack, ReentrancyGuard {
+    using SafeERC20 for IERC20;
     enum ApplicationStatus {
         None,
         Pending,
@@ -72,6 +77,10 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
     error ActiveChallenge();
     error ChallengedIdentityOnly();
     error ArbitrationFeeExceedsBonds();
+    error InvalidToken();
+    error InvalidAmount();
+    error InvalidEvidenceData();
+    error TransferFailed();
 
     IStakeRegistry public immutable stakeRegistry;
     IOptimisticArbitrator public immutable arbitrator;
@@ -143,8 +152,38 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         exitDelay = exitDelay_;
     }
 
-    function applyForVerification(bytes32 evidenceHash) external returns (uint256 applicationId) {
+    function applyForVerification(bytes32 evidenceHash) external nonReentrant returns (uint256 applicationId) {
         address account = msg.sender;
+        applicationId = _createApplication(account, account, evidenceHash);
+        stakeRegistry.allocate(account, StakeContext.IDENTITY_BOND, _applicationLockId(applicationId), applicationBond);
+        emit ApplicationSubmitted(
+            applicationId, account, account, evidenceHash, applications[applicationId].challengeDeadline
+        );
+    }
+
+    /// @notice Deposit the exact application bond and apply in one call (requires ERC20 allowance for this registry).
+    function depositAndApply(bytes32 evidenceHash) external nonReentrant returns (uint256 applicationId) {
+        return _depositAndApply(msg.sender, evidenceHash);
+    }
+
+    /// @notice MiniMe approveAndCall receiver: deposit exact `applicationBond` and apply in a single transaction.
+    function receiveApproval(address from, uint256 amount, address token, bytes calldata data)
+        external
+        override
+        nonReentrant
+    {
+        IERC20 stakeToken = stakeRegistry.stakeToken();
+        if (msg.sender != address(stakeToken) || token != address(stakeToken)) revert InvalidToken();
+        if (from == address(0) || amount != applicationBond) revert InvalidAmount();
+        if (data.length != 32) revert InvalidEvidenceData();
+        bytes32 evidenceHash = abi.decode(data, (bytes32));
+        _depositAndApply(from, evidenceHash);
+    }
+
+    function _createApplication(address account, address applicant, bytes32 evidenceHash)
+        internal
+        returns (uint256 applicationId)
+    {
         if (_status[account] == IdentityStatus.Verified || _status[account] == IdentityStatus.Exiting) {
             revert AlreadyVerified();
         }
@@ -161,7 +200,7 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
         uint64 deadline = uint64(block.timestamp) + challengeDuration;
         applications[applicationId] = Application({
             account: account,
-            applicant: msg.sender,
+            applicant: applicant,
             evidenceHash: evidenceHash,
             submittedAt: uint64(block.timestamp),
             challengeDeadline: deadline,
@@ -174,8 +213,21 @@ contract OptimisticIdentityRegistry is IIdentityRegistry {
             disputeId: 0
         });
         latestApplicationOf[account] = applicationId;
-        stakeRegistry.allocate(account, StakeContext.IDENTITY_BOND, _applicationLockId(applicationId), applicationBond);
-        emit ApplicationSubmitted(applicationId, account, msg.sender, evidenceHash, deadline);
+    }
+
+    function _depositAndApply(address account, bytes32 evidenceHash) internal returns (uint256 applicationId) {
+        applicationId = _createApplication(account, account, evidenceHash);
+        IERC20 stakeToken = stakeRegistry.stakeToken();
+        uint256 beforeBalance = stakeToken.balanceOf(address(this));
+        stakeToken.safeTransferFrom(account, address(this), applicationBond);
+        if (stakeToken.balanceOf(address(this)) != beforeBalance + applicationBond) revert TransferFailed();
+        if (!stakeToken.approve(address(stakeRegistry), applicationBond)) revert TransferFailed();
+        stakeRegistry.depositAndAllocate(
+            account, StakeContext.IDENTITY_BOND, _applicationLockId(applicationId), applicationBond
+        );
+        emit ApplicationSubmitted(
+            applicationId, account, account, evidenceHash, applications[applicationId].challengeDeadline
+        );
     }
 
     function finalizeApplication(uint256 applicationId) external {
