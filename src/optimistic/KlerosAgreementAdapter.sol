@@ -11,6 +11,10 @@ interface IKlerosAgreementCore {
         returns (uint256);
 }
 
+interface IAgreementResolvable {
+    function resolve(uint256 disputeId) external;
+}
+
 /// @notice Single-Agreement bridge from Aragon's arbitrator interface to Honey-funded Kleros.
 /// @dev Fresh deployment only. Configure Agreement with its optional app-fees cashier disabled.
 contract KlerosAgreementAdapter {
@@ -35,6 +39,7 @@ contract KlerosAgreementAdapter {
     IKlerosAgreementCore public immutable core;
     IERC20 public immutable honey;
     address public immutable agreement;
+    uint256 public constant AUTO_RESOLVE_GAS_RESERVE = 50_000;
     bytes public extraData;
     mapping(uint256 => Dispute) public disputes;
     mapping(uint256 => uint256) public agreementDisputeByCore;
@@ -44,6 +49,8 @@ contract KlerosAgreementAdapter {
     event RulingReceived(
         uint256 indexed disputeId, uint256 indexed coreId, uint256 klerosRuling, uint256 agreementRuling
     );
+    event AgreementAutoResolved(uint256 indexed disputeId, uint256 indexed coreId);
+    event AgreementAutoResolveFailed(uint256 indexed disputeId, uint256 indexed coreId, bytes reason);
 
     modifier onlyAgreement() {
         if (msg.sender != agreement) revert AgreementOnly();
@@ -122,6 +129,18 @@ contract KlerosAgreementAdapter {
         dispute.agreementRuling = ruling + 2;
         dispute.finalised = true;
         emit RulingReceived(id, coreId, ruling, dispute.agreementRuling);
+
+        // Best-effort auto-resolve: state is already finalised and gas is reserved so failure falls back cleanly.
+        uint256 availableGas = gasleft();
+        if (availableGas > AUTO_RESOLVE_GAS_RESERVE) {
+            try IAgreementResolvable(agreement).resolve{gas: availableGas - AUTO_RESOLVE_GAS_RESERVE}(id) {
+                emit AgreementAutoResolved(id, coreId);
+            } catch (bytes memory reason) {
+                emit AgreementAutoResolveFailed(id, coreId, reason);
+            }
+        } else {
+            emit AgreementAutoResolveFailed(id, coreId, "");
+        }
     }
 
     /// @notice Agreement pulls the final ruling during resolve(); reading never executes an action.

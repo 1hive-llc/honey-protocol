@@ -158,7 +158,7 @@ contract AgreementIntegrationTest is KlerosCore_TestBase {
         vm.warp(block.timestamp + timesPerPeriod[3]);
         core.passPeriod(0);
         core.executeRuling(0);
-        agreement.resolve(disputeId);
+        // KlerosAgreementAdapter.rule() auto-resolves the Agreement on finality.
         assertEq(app.outcome(), choice + 2);
         assertEq(honey.balanceOf(address(agreement)), 0);
     }

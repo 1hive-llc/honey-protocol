@@ -11,13 +11,24 @@ To verify the current release after installing the dependencies, run:
 
 ```sh
 npm run abi:check
-(cd abi/v0.2.0 && sha256sum -c SHA256SUMS)
+(cd abi/v0.3.0 && sha256sum -c SHA256SUMS)
 ```
 
 To prepare a new release, bump the version in `package.json` and its lockfile and run
 `npm run abi:export`. Commit the new directory alongside the corresponding source.
 Keep earlier release directories intact. Consumers should record both the full Git
 revision and the ABI release version.
+
+## Upgrade to v0.3.0
+
+Pin the new ABI and deployment addresses together. Historical `v0.1.0` and `v0.2.0`
+releases remain available for the contracts they described.
+
+| Contract surface | Consumer change |
+| --- | --- |
+| `IStakeRegistry`, `StakeRegistry` | Added `depositAndAllocate(address account, bytes32 context, bytes32 lockId, uint256 amount)`. Callable only by the active `contextManager[context]`; pulls tokens from `msg.sender`, credits and locks directly into `context`/`lockId` for `account`, and does not touch `managerAllowance` or `account`'s existing withdrawable balance. |
+| `OptimisticIdentityRegistry` | Inherits `IApproveAndCallFallBack` and `ReentrancyGuard`. Keeps `applyForVerification(bytes32)` backwards-compatible (now `nonReentrant`). Added `depositAndApply(bytes32 evidenceHash)` for single-call ERC-20 deposit + application and `receiveApproval(address from, uint256 amount, address token, bytes data)` for single-transaction MiniMe `approveAndCall` (requires exact `applicationBond` and 32-byte ABI-encoded `bytes32` `evidenceHash`). Added errors `InvalidToken`, `InvalidAmount`, `InvalidEvidenceData`, and `TransferFailed`, and now exposes inherited errors `ReentrancyGuardReentrantCall`, `SafeERC20CallFailed`, and `SafeERC20OperationFailed`. |
+| `KlerosAgreementAdapter` | Added `AUTO_RESOLVE_GAS_RESERVE` (`50_000`). Inside `rule(uint256 coreId, uint256 ruling)`, strictly after recording `agreementRuling`, setting `finalised = true`, and emitting `RulingReceived`, forwards `gasleft() - AUTO_RESOLVE_GAS_RESERVE` to a best-effort `try IAgreementResolvable(agreement).resolve(id)` call (or skips it if `gasleft() <= AUTO_RESOLVE_GAS_RESERVE`). Emits `AgreementAutoResolved(disputeId, coreId)` on success or `AgreementAutoResolveFailed(disputeId, coreId, reason)` on failure/skip while preserving finality so manual `resolve(disputeId)` still works. |
 
 ## Upgrade to v0.2.0
 

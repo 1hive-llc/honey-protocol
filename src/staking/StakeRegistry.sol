@@ -211,6 +211,28 @@ contract StakeRegistry is IStakeRegistry, ReentrancyGuard {
         emit Allocated(account, context, lockId, amount);
     }
 
+    function depositAndAllocate(address account, bytes32 context, bytes32 lockId, uint256 amount)
+        external
+        override
+        nonReentrant
+    {
+        if (contextManager[context] != msg.sender) revert NotManager();
+        if (account == address(0)) revert ZeroAddress();
+        if (amount == 0) revert ZeroAmount();
+
+        address existingManager = lockManager[account][context][lockId];
+        if (existingManager != address(0) && existingManager != msg.sender) revert NotManager();
+
+        _deposit(msg.sender, account, amount);
+        lockManager[account][context][lockId] = msg.sender;
+
+        _totalLocked[account] += amount;
+        _lockedByContext[account][context] += amount;
+        _locks[account][context][lockId] += amount;
+
+        emit Allocated(account, context, lockId, amount);
+    }
+
     function release(address account, bytes32 context, bytes32 lockId, uint256 amount) external override nonReentrant {
         if (lockManager[account][context][lockId] != msg.sender) revert NotManager();
         _decreaseLock(account, context, lockId, amount);
